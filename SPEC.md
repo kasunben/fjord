@@ -1,318 +1,543 @@
-# FJORD — Masterplan & Technical Specification
+# FJORD — Technical Specification
 
-> **Document Version:** 1.0.0  
-> **Status:** Draft / Architectural Baseline  
-> **Target Audience:** Human Engineers & Autonomous Coding Agents  
-
----
-
-## 1. Executive Summary & System Invariants
-
-**Fjord** is a local-first, Git-versioned, privacy-gated personal knowledge fabric written in Rust. It bridges raw intake (`stdin`), living synthesized knowledge (`wiki`), and generated artifacts (`stdout`) across local workstations, headless servers, cloud AI agents, and cross-platform client apps.
-
-### Core System Invariants (MUST NOT VIOLATE)
-1. **Single Source of Truth (`fjord-core`):** All schema parsing, ignore rules, conflict resolution, encryption/decryption, and PII detection logic MUST live in `fjord-core` and compile cleanly to both native targets (`x86_64`/`aarch64`) and WebAssembly (`wasm32-unknown-unknown`).
-2. **Git as Canonical State & Audit Log:** Every state mutation (`stdin` intake, `wiki` synthesis, `stdout` generation) MUST result in an atomic Git commit (and optional push) with traceable provenance.
-3. **Zero Plaintext Leakage on Encrypted Remotes:** When repository encryption is enabled, remote Git hosts (GitHub, GitLab, Forgejo, Bitbucket) MUST only ever receive ciphertext. Decryption occurs strictly in memory within trusted boundaries.
-4. **Server-Enforced Trust Boundaries:** Trust policies (`high` vs. `low`) are bound to authenticated MCP endpoints/tokens—NEVER self-declared by an LLM prompt or unauthenticated client header.
-5. **Deterministic Intake Isolation:** External apps and drop-ins write exclusively to `stdin/`. Only the digestion pipeline mutates `wiki/`, and only generation tasks mutate `stdout/`.
+> **Spec Version:** 0.1.0
+> **Status:** Draft. Becomes `1.0.0` once the baseline is agreed and the §15 CLI review is done.
+> **Target Audience:** Human engineers and autonomous coding agents
+> **Delivery Plan:** [`docs/ROADMAP.md`](docs/ROADMAP.md) and [`docs/epics/`](docs/epics/)
 
 ---
 
-## 2. High-Level Architecture
+## 1. Overview
+
+### 1.1 What Fjord Is
+**Fjord** is a local-first, Git-versioned, privacy-gated personal knowledge system written in Rust, inspired by the "LLM Wiki" model:
+
+* **Raw** sources go in: Markdown, PDF, images, screenshots, Word, Excel, JSON, web clips, app captures.
+* An **AI curator** (local or cloud model) reads raw sources and maintains a **wiki** of Markdown pages.
+* **Out** holds deliverables produced on request (reports, drafts, exports) in any format.
+* Everything lives in a Git repository (the **vault**). It can be encrypted so Git hosts and backup providers only ever see ciphertext.
+* Your devices, client apps and AI agents reach the vault through Fjord: the CLI, an MCP server, or the WASM core embedded in apps. Each one sees only what its access level allows.
+* Key handling is invisible to the user. They save one recovery kit, approve new devices and apps, and recover with the kit if every device is lost.
+
+### 1.2 Glossary
+| Term | Meaning |
+| :--- | :--- |
+| **Fjord** | The software: crates, CLI, MCP server, WASM core. |
+| **Vault** | One Git repository managed by Fjord. |
+| **Zone** | A logical area of the vault: `raw`, `wiki` or `out`. Each maps to a folder (§6.2). |
+| **Curator** | The AI process that turns raw sources into wiki pages (§11). |
+| **Client** | Anything that talks to a vault: a device, an app, an AI agent. |
+| **Device** | A client that holds its own key and can decrypt (§7.4). |
+| **Preset / Scope** | The access level granted to a client (§8.2). |
+| **Sensitivity** | A note's level: `public`, `internal`, `private`, `secret` (§8.1). |
+| **Data key** | The per-sensitivity key that encrypts vault content (§7.3). |
+| **Recovery kit** | The 24-word phrase and printable PDF created at `fjord init` (§7.6). |
+
+### 1.3 Non-Goals
+* Not a team or multi-tenant product. One owner per vault.
+* Not real-time collaborative editing.
+* Not a general-purpose file sync service.
+* No server-side key escrow. Losing every device **and** the recovery kit means the data cannot be recovered.
+
+### 1.4 Platforms (v1)
+* **Supported:** macOS and Linux, for the CLI, the MCP server (stdio and HTTP) and backups.
+* **Later:** Windows; mobile and web through the WASM core (M7).
+
+---
+
+## 2. System Invariants (MUST NOT VIOLATE)
+
+1. **Single Source of Truth (`fjord-core`):** Schema parsing, ignore rules, encryption, merge logic, access policy and privacy detection live in `fjord-core`. It compiles for native targets and `wasm32-unknown-unknown`, with no filesystem, network, thread or process access.
+2. **Git Is the Canonical State:** Every mutation (capture, wiki write, out write, key change) produces a Git commit with provenance.
+3. **Zero Plaintext Leaves Trusted Devices:** With encryption on, Git objects, remotes, backups, logs and temp files contain only ciphertext. Plaintext exists only in memory and in the owner's local working tree (§7.1).
+4. **Server-Enforced Access:** A client's preset and scope come only from its authenticated transport or token, never from tool arguments, prompts or unauthenticated headers. Default deny.
+5. **Raw Is Write-Once and Data-Only:** Raw files are never edited after capture. Raw content is treated as data and can never trigger actions (§8.4).
+6. **Zone Write Rules:** Clients with the `capture` preset write only to `<raw>/<client>/`. The wiki is written by the curator and the owner. Out is written by clients whose scope grants it.
+
+---
+
+## 3. Threat Model
+
+**Protected assets:** note contents; file names and structure; keys; access tokens; the local index.
+
+| Actor | Assumption | Mitigation |
+| :--- | :--- | :--- |
+| Git host, backup provider | Curious or breached | Only ciphertext leaves devices; residual metadata leaks are listed in §7.7 |
+| Network attacker | Can observe traffic | TLS on every remote connection |
+| Cloud AI or remote agent | Logs everything it receives | Receives only what its scope allows, redacted (§8) |
+| Raw content | May contain hidden instructions (web clips, PDFs) | Data-only handling and hard tool limits (§8.4) |
+| Leaked token | Anyone may use it | Narrow scope, expiry, revocation, audit log (§8.5) |
+| Compromised Fjord server | Has the keys it holds | Servers hold only the levels they need (§8.5) |
+| Attacker with write access to the Git repo | Can plant files or key requests | Signed device list and code-matched pairing (§7.5) |
+| Lost or stolen device | Attacker has the disk | Full-disk encryption, keychain-held keys, encrypted index (§9.2), remote device removal |
+
+**Out of scope:** malware running as the user on an unlocked machine; an AI the owner deliberately grants full access; nation-state attackers.
+
+**Security goals:**
+1. Hosts never see note contents.
+2. Each client sees only what its scope allows.
+3. Access level comes from authentication only.
+4. Every agent read is logged locally.
+5. Raw content can never trigger actions.
+6. Losing a device never means losing data.
+
+---
+
+## 4. High-Level Architecture
 
 ```text
-+-----------------------------------------------------------------------------------+
-|                                  CLIENTS & AGENTS                                 |
-|                                                                                   |
-|  [Open WebUI / LAN Agent]      [Cloud AI: Claude/ChatGPT]     [Fjord App (WASM)]  |
-|   (Trust: HIGH / Full)          (Trust: LOW / Redacted)       (Direct Core Sync)  |
-+-------------|-------------------------------|-------------------------|-----------+
-              | Streamable HTTP / stdio       | Streamable HTTP (TLS)   | wasm32-bindgen
-              v                               v                         |
-+-----------------------------------------------------------+           |
-|                 FJORD MCP SERVER (`fjord-mcp`)            |           |
-|  - Endpoint/Token Trust Policy Enforcer                   |           |
-|  - In-Memory Decrypt / Encrypt & LRU Cache                |           |
-|  - PII & Secret Redaction / Flagging Engine               |           |
-|  - Incremental Vector + Graph Query Engine                |           |
-+-----------------------------|-----------------------------+           |
-                              |                                         |
-                              v                                         v
-+-----------------------------------------------------------------------------------+
-|                        SHARED RUST CORE (`fjord-core`)                            |
-|  - `fjord.json` Policy & `.fjordignore` Matcher                                   |
-|  - `stdin` / `wiki` / `stdout` State Machine & Cursor Tracker                     |
-|  - Conflict Resolution Engine & Cryptographic Envelope (`age` / ChaCha20-Poly1305)|
-+-----------------------------------------|-----------------------------------------+
-                                          |
-                 +------------------------+------------------------+
-                 v                                                 v
-+---------------------------------+               +---------------------------------+
-|   GIT STORAGE & SYNC ENGINE     |               |    BACKUP & SNAPSHOT ENGINE     |
-|  - Local Working Tree           |               |  - Per-Provider E2EE Policy     |
-|  - Remote: GitHub/Forgejo/GitLab|               |  - Proton Drive / Google / iCloud|
-+---------------------------------+               +---------------------------------+
++------------------------------------------------------------------------------------+
+|                                 CLIENTS & AGENTS                                   |
+|  [Owner devices: CLI, apps]   [Capture apps]     [Cloud AI / Open WebUI / readers] |
+|   hold device keys             hold public keys   hold tokens, no keys             |
++--------|-------------------------|-----------------------|-------------------------+
+         | stdio / local           | Git host API or        | Streamable HTTP (TLS,
+         |                         | Fjord HTTP             | OAuth 2.1 or static token)
+         v                         v                       v
++------------------------------------------------------------------------------------+
+|                         FJORD MCP SERVER (`fjord-mcp`)                             |
+|  scope enforcement · redaction · audit log · rate limits · curator runner          |
++-----------------------------------------|------------------------------------------+
+                                          v
++------------------------------------------------------------------------------------+
+|                       SHARED RUST CORE (`fjord-core`, WASM-safe)                   |
+|  fjord.json & .fjordignore · zones · note format · AES-SIV / age envelopes ·       |
+|  key wrapping & signed device list · merge logic · access policy · detectors       |
++--------------------|------------------------------|--------------------------------+
+                     v                              v
++-------------------------------+    +-----------------------+    +-------------------+
+| GIT (`fjord-git`)             |    | INDEX (`fjord-index`) |    | BACKUP            |
+| filters, merge driver, sync   |    | SQLCipher, FTS5, vec  |    | folder / rclone   |
++-------------------------------+    +-----------------------+    +-------------------+
 ```
 
 ---
 
-## 3. Workspace & Crate Topology
-
-The repository is organized as a Cargo workspace to enforce strict separation between pure domain logic (WASM-compatible) and OS/network side effects:
+## 5. Workspace & Crate Topology
 
 ```text
 fjord/
 ├── Cargo.toml                  # Workspace definition
 ├── crates/
-│   ├── fjord-core/             # Pure Rust (no_std/std, wasm32-safe): schemas, crypto, PII rules, AST/wikilinks, conflict logic
-│   ├── fjord-git/              # Git operations (git2 / gix), clean/smudge or tree-level encryption, commit/push
-│   ├── fjord-index/            # Local SQLite + sqlite-vec + entity/link graph store (never committed to Git)
-│   ├── fjord-mcp/              # Official `rmcp` server (stdio + Streamable HTTP), trust middleware, tool handlers
-│   ├── fjord-backup/           # Backup provider traits (Proton Drive CLI, Google Drive API, macOS iCloud, Local/S3)
-│   ├── fjord-cli/              # `fjord` binary (clap): init, clone, serve, digest, backup, status, audit-pii
-│   └── fjord-wasm/             # `wasm-bindgen` bindings exposing `fjord-core` to Web/Mobile/Desktop apps
-├── docs/                       # Development workflow and CI policy
+│   ├── fjord-core/             # Pure Rust, wasm32-safe: schemas, crypto envelopes, keys, policy, merge, detectors
+│   ├── fjord-git/              # Git operations, clean/smudge/textconv filters, merge driver, sync
+│   ├── fjord-index/            # Local SQLCipher index: FTS5, sqlite-vec, link graph, extraction cache
+│   ├── fjord-mcp/              # `rmcp` server (stdio + Streamable HTTP), auth, scopes, audit, tool handlers
+│   ├── fjord-curator/          # Model adapters (OpenAI-compatible, Anthropic) and the digest loop
+│   ├── fjord-backup/           # Backup providers (`folder`, `rclone`), restore and verify
+│   ├── fjord-cli/              # `fjord` binary (clap)
+│   └── fjord-wasm/             # `wasm-bindgen` bindings exposing `fjord-core` to apps
+├── schemas/                    # JSON Schemas (`fjord-v1.json`)
+├── docs/                       # Roadmap, epics, development workflow, CI policy
 └── SPEC.md                     # This document
 ```
 
-### Key Crate Dependencies
-* **MCP Protocol:** `rmcp` (official Rust MCP SDK supporting `stdio` and Streamable HTTP)
-* **Cryptography:** `age` (recipient/identity encryption), `chacha20poly1305`, `argon2`, `zeroize`
-* **Vector & Local Index:** `rusqlite` + `sqlite-vec` (embedded vector + relational graph tables)
-* **Git Engine:** `git2` or `gix` (pure-Rust Git implementation)
-* **CLI & Async Runtime:** `clap`, `tokio`, `serde`, `serde_json`, `tracing`
+### Key Dependencies
+* **MCP:** `rmcp` (stdio and Streamable HTTP)
+* **Crypto:** `age` (X25519 recipients, raw files, key wrapping), `aes-siv` (deterministic wiki/out encryption), `ed25519-dalek` (device-list signatures), `hkdf` + `sha2`, `bip39`, `zeroize`
+* **Index:** `rusqlite` with SQLCipher, FTS5, `sqlite-vec`
+* **Git:** `git2` or `gix`
+* **Runtime:** `clap`, `tokio`, `serde`, `serde_json`, `tracing`
 
 ---
 
-## 4. Repository Layout & Configuration (`fjord.json`)
+## 6. Vault Layout & Configuration
 
-### 4.1 Directory Structure
-When `fjord init` executes, it initializes the following layout:
-
+### 6.1 Directory Structure
 ```text
-<repo-root>/
-├── fjord.json                  # Unencrypted structural & policy manifest
-├── .fjordignore                # Gitignore-style exclusion rules for ingestion/indexing
-├── .gitignore                  # Excludes `.fjord/` local runtime state
-├── .fjord/                     # LOCAL ONLY (gitignored): sqlite index, cursor state, temp keys
-│   ├── index.db                # Vector embeddings, graph edges, content hashes, PII flags
-│   └── state.json              # Last processed commit SHA & digestion watermarks
-├── stdin/                      # Raw intake zone (notes, web clips, app dumps, audio transcripts)
-│   └── <source>/               # Subdirectories by source (e.g., `stdin/app/`, `stdin/cli/`, `stdin/drop/`)
-├── wiki/                       # Canonical synthesized knowledge base
-│   ├── index.md                # Master Map of Content (MOC) maintained by curator agent
+<vault-root>/
+├── fjord.json                  # Plaintext manifest (§6.3)
+├── .fjordignore                # Exclusions from capture, indexing and curation
+├── .gitattributes              # Fjord filter, diff and merge driver bindings (§7.2)
+├── .gitignore                  # Excludes `.fjord/`
+├── keys/                       # Committed: public keys, wrapped data keys, signed device list (§7.4)
+│   ├── devices.json            # Signed device list
+│   ├── recipients/             # Per-level public keys for raw capture
+│   ├── wrapped/<device_id>/    # Data keys wrapped to each device and the recovery key
+│   └── requests/               # Pending pairing requests
+├── .fjord/                     # LOCAL ONLY (gitignored)
+│   ├── index.db                # SQLCipher index (§9)
+│   ├── cache/                  # Extracted text from raw files (rebuildable)
+│   ├── audit.log               # Append-only access log (§8.5)
+│   └── lock                    # Single-writer lock (§10.2)
+├── raw/                        # Raw zone (folder name configurable)
+│   └── <client>/               # One folder per client, e.g. `raw/cli/`, `raw/phone/`
+├── wiki/                       # Wiki zone: Markdown only
+│   ├── index.md                # Generated (§6.6)
 │   ├── concepts/
 │   ├── entities/
 │   └── journal/
-└── stdout/                     # Generated deliverables (reports, drafts, exports requested by user)
+└── out/                        # Out zone (folder name configurable): any format
 ```
 
-### 4.2 `fjord.json` Specification
-`fjord.json` remains **unencrypted** at the repository root so any Fjord CLI, MCP server, or WASM client can inspect repository conventions before unlocking content.
+### 6.2 Zones and Folder Names
+Zones are logical names used everywhere in Fjord: in MCP parameters, presets, encryption rules and `.fjordignore`. Folder names come from `fjord.json` `paths`:
+
+* **Defaults:** `raw`, `wiki`, `out`.
+* **Custom names** are chosen at init, e.g. `fjord init --raw-dir stdin --out-dir stdout`.
+* **Renaming after init** is out of scope for v1 (it requires a move commit and ledger rewrite).
+
+This spec writes `<raw>`, `<wiki>` and `<out>` when it means the configured folder.
+
+### 6.3 `fjord.json`
+`fjord.json` stays plaintext so any client can read the vault's conventions before unlocking it. The schema lives in `schemas/fjord-v1.json` (roadmap task 0.2).
 
 ```json
 {
-  "$schema": "https://raw.githubusercontent.com/kasunben/fjord/refs/heads/main/schemas/fjord-v1.json",
-  "version": "1.0",
-  "repo_id": "550e8400-e29b-41d4-a716-446655440000",
-  "paths": {
-    "stdin": "stdin",
-    "wiki": "wiki",
-    "stdout": "stdout"
-  },
+  "$schema": "https://raw.githubusercontent.com/kasunben/fjord/v0.1.0/schemas/fjord-v1.json",
+  "version": 1,
+  "vault_id": "01JDX5W6Q8T2Z3N4M5P6R7S8T9",
+  "paths": { "raw": "raw", "wiki": "wiki", "out": "out" },
+  "devices": [
+    { "device_id": "k7f3", "name": "MacBook Pro", "preset": "owner" }
+  ],
   "encryption": {
     "enabled": true,
-    "algorithm": "age-x25519",
-    "obfuscate_filenames": false,
-    "encrypted_paths": ["stdin/**", "wiki/**", "stdout/**"]
+    "hashed_wiki_paths": false,
+    "capture_default_sensitivity": "private"
   },
-  "ingestion": {
-    "schedule_cron": "0 * * * *",
-    "archive_processed": true,
-    "archive_dir": "stdin/.processed",
-    "conflict_strategy": "suffix-node-timestamp"
+  "raw": { "max_file_mb": 25 },
+  "curator": {
+    "device_id": "k7f3",
+    "providers": [
+      { "name": "local", "kind": "openai-compatible", "base_url": "http://127.0.0.1:11434/v1", "model": "llama3.1", "max_sensitivity": "secret" },
+      { "name": "claude", "kind": "anthropic", "model": "claude-sonnet-5-5", "max_sensitivity": "internal", "enabled": false }
+    ],
+    "auto_merge_sources": ["cli"],
+    "max_changes_per_run": 25
   },
-  "privacy": {
-    "pii_detection": true,
-    "flag_categories": ["EMAIL", "PHONE", "SSN", "API_KEY", "CREDIT_CARD", "IBAN", "CUSTOM_SECRET"],
-    "low_trust_action": "redact",
-    "high_trust_action": "flag_only"
-  },
-  "git": {
-    "auto_commit": true,
-    "auto_push": true,
-    "remote": "origin",
-    "branch": "main"
-  },
+  "embedding": { "kind": "local", "model": "bge-small-en-v1.5" },
+  "privacy": { "detectors": true, "ner": true },
+  "git": { "remote": "origin", "branch": "main", "push_idle_seconds": 60 },
   "backups": [
-    {
-      "name": "proton-primary",
-      "provider": "proton-drive",
-      "remote_path": "/Backups/Fjord",
-      "encrypt_archive": false,
-      "schedule_cron": "0 */6 * * *"
-    },
-    {
-      "name": "gdrive-secondary",
-      "provider": "google-drive",
-      "remote_path": "FjordBackups",
-      "encrypt_archive": true,
-      "schedule_cron": "0 2 * * *"
-    }
+    { "name": "icloud", "provider": "folder", "path": "~/Library/Mobile Documents/com~apple~CloudDocs/FjordBackups", "encrypt_archive": true, "schedule_cron": "0 */6 * * *" },
+    { "name": "gdrive", "provider": "rclone", "remote": "gdrive:FjordBackups", "encrypt_archive": true, "schedule_cron": "0 2 * * *" }
   ]
 }
 ```
 
-### 4.3 `.fjordignore` Rules
-Uses standard glob syntax (`ignore` crate). Files matching `.fjordignore` (e.g., `*.tmp`, `stdin/scratch/**`, `*.DS_Store`) remain untouched on disk and are excluded from:
-1. `stdin` -> `wiki` digestion queues.
-2. Vector and graph indexing.
-3. Automatic encryption/push triggers (unless explicitly tracked by Git).
+Secrets (tokens, API keys, the user word list) never go in `fjord.json`. They live in the OS keychain or in `.fjord/`.
+
+### 6.4 Raw File Handling
+* **Any file type** may be captured.
+* **Text extraction:** PDF text, OCR for images, Word/Excel parsing. Extracted text goes to `.fjord/cache/` and is never committed. Indexing, privacy detection and the curator all work on the extracted text; the original is unchanged.
+* **Write-once:** a raw file is never modified after capture. Corrections are new captures.
+* **Size limit:** `raw.max_file_mb` (default 25). Git LFS may be considered later.
+* **File naming:** `<raw>/<client>/<YYYYMMDDTHHMMSSZ>-<device_id>[-<slug>].<ext>`. The slug is omitted when encryption is on (§7.7).
+* **Sidecar:** each raw file has `<name>.meta.json` holding `id` (ULID), `client`, `device_id`, `captured_at`, `original_name` (encrypted), `sensitivity`, `tags`.
+
+### 6.5 Wiki Note Format
+Wiki pages are Markdown with YAML frontmatter:
+
+```yaml
+---
+id: 01JDX6A1B2C3D4E5F6G7H8J9K0   # ULID, stable across renames
+title: Example Concept
+type: concept                     # concept | entity | journal | ...
+sensitivity: private              # public | internal | private | secret
+tags: [example]
+sources: [01JDX5Z...]             # raw ids this page was built from
+created: 2026-11-30T19:00:00Z
+updated: 2026-11-30T19:00:00Z
+locked: false                     # true keeps the curator out
+---
+```
+
+### 6.6 Generated Index Pages
+`<wiki>/index.md` and one `index.md` per wiki folder are **generated** from frontmatter, not written by the AI. The curator finds context through search.
+
+### 6.7 `.fjordignore`
+Glob syntax (`ignore` crate). Matching files are excluded from capture, indexing and curation.
 
 ---
 
-## 5. Encryption, Security & Trust Boundaries
+## 7. Encryption & Keys
 
-### 5.1 Repository Encryption Model
-* **At-Rest Remote Protection:** Before `git add` / `git commit` pushes changes to a remote, `fjord-git` encrypts file payloads matching `encryption.encrypted_paths` using `age` public keys (supporting multiple recipient keys—e.g., workstation key + VPS key + recovery key).
-* **In-Memory Decryption:** The MCP server loads the private identity key into memory at startup (from OS Keychain, `pass`, or environment secret). Files are decrypted **strictly in memory** into `Zeroizing<String>` buffers. Plaintext is never written to `/tmp` or Git working tree when operating in encrypted-working-tree mode.
-* **Filename Obfuscation (Optional):** If `obfuscate_filenames: true`, files are stored on disk as `<sha256-prefix>.age` with an encrypted manifest mapping paths to hashes, preventing metadata leaks via Git file paths.
+### 7.1 Mode: Plaintext Working Tree, Encrypted Git
+* The owner's local working tree is plaintext, so normal editors work (Obsidian, VS Code). It relies on full-disk encryption.
+* Git objects, the remote and backups contain only ciphertext. Encryption happens in Git clean/smudge filters.
+* A device without the right key sees ciphertext in its working tree.
+* An encrypted-remote mode (git-remote-gcrypt style, hiding names and messages) may be added later as a "maximum privacy" option.
 
-### 5.2 PII & Sensitive Data Pipeline
-Every document passes through `fjord-core::privacy::Scanner` during indexing and prior to MCP serialization:
-1. **Deterministic Layer:** High-precision regex and entropy scanners detect API keys, private keys, JWTs, credit cards (Luhn-validated), SSNs, IBANs, emails, and phone numbers.
-2. **Contextual / Tag Layer:** Any note containing YAML frontmatter `sensitivity: high` or `private: true` is automatically flagged as sensitive regardless of regex matches.
-3. **Action by Trust Tier:**
-
-| Trust Tier | Typical Deployment | `wiki` & `stdout` Access | `stdin` Access | PII / Sensitive Content |
-| :--- | :--- | :--- | :--- | :--- |
-| **`HIGH`** | Local LAN Open WebUI, Local Claude Code (`stdio`) | Full Read / Write | Full Read / Write | Returned unredacted with metadata warning flags |
-| **`LOW`** | VPS MCP endpoint exposed to Cloud AI (ChatGPT, Claude Web, Gemini) | Read / Append `stdout` | Read-only (filtered) | **Hard-redacted** (`[REDACTED:EMAIL]`, `[REDACTED:SECRET]`) or blocked if `sensitivity: high` |
-
-### 5.3 Authentication & Endpoint Isolation
-* `stdio` transport defaults to `HIGH` trust (local OS user boundary).
-* Streamable HTTP transport (`fjord serve --http`) requires Bearer token authentication (`Authorization: Bearer <token>`), where each token maps explicitly to a configured `TrustTier` (`high` or `low`) in the server config.
-
----
-
-## 6. Indexing, Vector Search & Graph Query Engine
-
-To avoid performance bottlenecks on large repositories, `.fjord/index.db` maintains an **incremental local index** keyed by `(file_path, plaintext_sha256)`:
-
-1. **Incremental Sync:** On Git commit/pull, Fjord compares current file hashes against `index.db`. Only added or modified files are decrypted, scanned for PII, chunked, embedded, and parsed for links. Unchanged files incur **zero** CPU/decrypt overhead.
-2. **Vector Store (`sqlite-vec`):** Stores chunk embeddings (generated via local ONNX/Candle model or configured embedding endpoint) for semantic similarity search.
-3. **Graph Store (Relational Edge Table):** Extracts `[[wikilinks]]`, Markdown links, `#tags`, and YAML frontmatter relations into `nodes` and `edges` SQLite tables, supporting fast multi-hop neighborhood traversal and structured filtering without an external graph database.
-
----
-
-## 7. MCP Server Interface Specification (`fjord-mcp`)
-
-The MCP server exposes standardized tools via `rmcp` over `stdio` or Streamable HTTP:
-
-### 7.1 Exposed MCP Tools
-
-| Tool Name | Parameters | Description & Behavior |
+### 7.2 Envelopes
+| Zone | Algorithm | Why |
 | :--- | :--- | :--- |
-| `fjord_search` | `query: String`, `scope: Option<Vec<Zone>>`, `hops: u8`, `limit: usize` | Hybrid semantic vector search + keyword match + `N`-hop `[[wikilink]]` graph expansion. Applies trust-tier redaction before returning snippets. |
-| `fjord_graph_query` | `entity_or_path: String`, `relation: Option<String>`, `depth: u8`, `exclude_pii: bool` | Structured GraphQL-style traversal returning connected nodes, backlinks, tags, and PII flag summaries. |
-| `fjord_read_note` | `path: String` | Decrypts and returns a single file from `stdin`, `wiki`, or `stdout`, enforcing `.fjordignore` and trust-tier redaction rules. |
-| `fjord_ingest_stdin` | `filename: String`, `content: String`, `source: String`, `tags: Vec<String>` | Writes new raw material into `stdin/<source>/`, scans for PII, updates index, and commits/pushes to Git. |
-| `fjord_upsert_wiki` | `path: String`, `content: String`, `commit_message: String` | Creates or updates a synthesized page in `wiki/`, updates `wiki/index.md` links, re-indexes graph/vectors, and commits/pushes. |
-| `fjord_write_stdout` | `filename: String`, `content: String`, `source_refs: Vec<String>` | Generates a requested deliverable inside `stdout/` with frontmatter provenance links, commits, and pushes. |
-| `fjord_digest_pending` | `dry_run: bool` | Identifies all `stdin` files added/modified since `state.json` cursor and returns batches for the agent to synthesize into `wiki/`. |
-| `fjord_status` | *(none)* | Returns repo sync status, pending `stdin` count, PII flag summary, active trust tier, and last backup timestamp. |
+| `wiki`, `out` | **AES-SIV** (deterministic), associated data = level ‖ key epoch ‖ logical path | Same plaintext gives same ciphertext: no churn, stable blob IDs, merges possible |
+| `raw` | **`age`** to the level's X25519 recipient | Capture clients need only public keys; raw is write-once so random ciphertext costs nothing |
+
+* **Header:** every encrypted file starts with a plaintext header `FJORD1 <level> <epoch>` so readers know which data key to use.
+* **Raw filter stability:** the clean filter returns the existing blob when the plaintext hash is unchanged, so re-checkouts never create new ciphertext.
+* **Git integration** (`.gitattributes`): `filter=fjord` (clean/smudge), `diff=fjord` (`textconv` decrypts for local diffs), `merge=fjord` (merge driver: decrypt both sides, three-way merge, re-encrypt).
+* **Accepted cost:** every edit stores a full new ciphertext blob, and the host's diff view is useless.
+
+### 7.3 Data Keys
+* Each sensitivity level has a **data key bundle**: an AES-SIV key for wiki/out and an `age` X25519 identity for raw.
+* Bundles have an **epoch**, increased on rotation.
+* Raw files are encrypted at capture time to `encryption.capture_default_sensitivity` (default `private`), unless the client chooses a level. If the curator later classifies a raw file higher, the sidecar records the new level and access control enforces it, but the file stays encrypted under its capture level (documented limit of write-once).
+
+### 7.4 Devices
+* Each device has an `age` X25519 key (decryption) and an Ed25519 key (signing), stored in the OS keychain (macOS Keychain / Secure Enclave where possible; Linux Secret Service, falling back to an encrypted file). Windows Credential Manager and browser storage (non-extractable WebCrypto key, optional passkey PRF unlock) come later.
+* Data key bundles are **wrapped** to each device for the levels it may read and committed under `keys/wrapped/<device_id>/`.
+* Content is encrypted once; every device reads the same files through its own wrapped copy. Adding a device never re-encrypts content.
+* `keys/devices.json` lists devices and their levels and is **signed** by an existing owner device. Devices reject keys and wrapped bundles not covered by a valid signature.
+
+### 7.5 Pairing (Adding a Device or App)
+1. The new device creates its keys and commits a request to `keys/requests/` (or shows a QR code when both devices are nearby).
+2. An existing owner device shows: "**Pixel 9** wants access. Code **482‑913**. What can it do?"
+3. The user checks the code matches on both screens, picks an access level in plain language, and approves.
+4. The approving device wraps the allowed bundles to the new device, updates and re-signs `devices.json`, and commits.
+
+The matching code protects against an attacker who can write to the repository. If no other device is available, the recovery kit can approve instead.
+
+### 7.6 Recovery Kit
+* Created at `fjord init`: a **24-word BIP-39 phrase** plus a printable PDF with a QR code. The user confirms it ("type word 7").
+* The recovery identity is derived deterministically: `HKDF-SHA256(phrase entropy, info = "fjord-recovery-v1")` → X25519 identity and Ed25519 signing key.
+* Every data key bundle is also wrapped to the recovery identity, so it can read every level and sign the device list.
+* Never stored in the vault, `.fjord/` or backups.
+* **Optional second recovery method:** a second printed kit or a trusted person's device.
+
+### 7.7 Removal and Rotation
+* **Remove a device:** delete its wrapped bundles, re-sign `devices.json`, and rotate the epoch of every level it could read. One action for the user.
+* **Rotation** applies to new writes. Re-encrypting current files is optional. Old history stays readable to anyone who held the old key (documented limit).
+
+### 7.8 Residual Metadata Leaks
+With encryption on, a host still sees: file paths, sizes and counts; commit times; identical files; each file's sensitivity level (header); the device list. Mitigations:
+1. Generic commit messages (`fjord sync`); the real message is encrypted in the commit body and shown by `fjord log`.
+2. No slugs in raw file names.
+3. Batched pushes (§10.3).
+4. Opt-in `encryption.hashed_wiki_paths` with an encrypted path map.
 
 ---
 
-## 8. Multi-Source Conflict Resolution & Digestion Loop
+## 8. Access Control & Privacy
 
-### 8.1 Conflict Resolution Strategy
-When multiple sources (e.g., Fjord Mobile WASM app + Open WebUI + CLI) push concurrently:
-1. **Intake Isolation (`stdin`):** All clients write new files using collision-free naming: `stdin/<source>/<YYYYMMDD-HHMMSS>-<node-id>-<slug>.md`. Concurrent additions never collide.
-2. **Pull-Before-Write & Deterministic Branching:** Before committing `wiki/` updates, Fjord performs `git pull --rebase`. If a true merge conflict occurs on a `wiki/` file, Fjord preserves both versions by writing `<path>.conflict-<node-id>-<timestamp>.md`, flags the conflict in `fjord_status`, and surfaces it to the next curator run for automated reconciliation.
+### 8.1 Sensitivity
+* Levels, low to high: `public`, `internal`, `private`, `secret`. **Unlabelled means `private`.**
+* The curator proposes a level; the owner can override it.
 
-### 8.2 Scheduled Digestion Loop (`fjord digest`)
-Can be triggered either by an AI agent calling `fjord_digest_pending` or via background cron/systemd timer:
-1. Read `last_digested_commit` from `.fjord/state.json`.
-2. Diff `stdin/` between `last_digested_commit` and `HEAD` (filtering out `.fjordignore`).
-3. Decrypt new/updated `stdin` entries in memory and scan for PII flags.
-4. Feed batch + current `wiki/index.md` to the configured LLM curator preset.
-5. Apply `wiki/` page creations/updates, update backlinks, advance `last_digested_commit`, and execute `git commit && git push`.
+### 8.2 Presets and Scopes
+A client's grant is a **preset**, optionally narrowed (paths, tags, zones), plus an expiry. Apps show presets under plain-language labels.
+
+| Preset | Label shown to users | Permissions | Max sensitivity | Redaction |
+| :--- | :--- | :--- | :--- | :--- |
+| `owner` | Full access | Everything | `secret` | Flags only |
+| `curator` | Curator | Read raw and wiki; write wiki via review branch | Per provider | Secrets removed |
+| `capture` | Add notes only | Write `<raw>/<client>/` only | — | — |
+| `assistant` | Everyday notes | Read wiki and out; write out | `internal` | On |
+| `reader` | Read only | Read wiki, limited to paths or tags | `internal` | On |
+
+Local stdio defaults to `owner`.
+
+### 8.3 Redaction (Within Allowed Notes)
+1. **Primary control** is the scope: notes above the client's level are invisible. Default deny.
+2. **Safety net:**
+   * Pattern detectors with checksums: emails, phone numbers, cards (Luhn), IBANs, API keys, private keys, JWTs, high-entropy secrets.
+   * A small local entity-recognition model for names and places.
+   * A user word list (family names, home address, employer), kept outside the vault.
+3. **No leaks through search:** hidden notes never affect ranking, counts or errors. "Not allowed" returns "not found".
+
+### 8.4 Prompt Injection
+* **Hard limits enforced by tools, not prompts:** the curator writes only to the wiki, has no network access, and cannot change configuration or keys.
+* **Review branch:** curator runs commit to `curator/<run>`; the owner merges. Sources listed in `curator.auto_merge_sources` may auto-merge; web clips always need review.
+* **Labelled sources:** raw content is passed in marked blocks with a trust label.
+* **Change limits:** a run cannot change or delete more than `curator.max_changes_per_run` pages.
+* **Secrets removed** before content reaches any model.
+* **Provenance:** every wiki page lists its `sources`.
+
+### 8.5 Remote Endpoint
+* Binds to `127.0.0.1` by default; exposing it needs an explicit flag. Use a TLS reverse proxy, or Tailscale/WireGuard for personal devices.
+* **OAuth 2.1** (MCP authorization spec) for cloud connectors: Fjord acts as a minimal single-user authorization server with a consent screen to choose the preset.
+* **Static tokens** for CLI, scripts and Open WebUI: 256-bit random, stored only as hashes, shown once, with name, scope, expiry and revocation.
+* Per-token rate and request-size limits; `Origin` header validation.
+* **Audit log** (`.fjord/audit.log`, append-only): time, token name, tool, returned paths, redaction counts. No content.
+* A server holds only the data keys for the levels its clients may read.
 
 ---
 
-## 9. Backup Subsystem Specification (`fjord-backup`)
+## 9. Index & Search (`fjord-index`)
 
-### 9.1 Per-Target Encryption Policy
-Each backup target explicitly defines `encrypt_archive: bool`:
-* **Non-E2EE Cloud Storage (Google Drive, S3, Dropbox):** `encrypt_archive` defaults to `true`. Fjord creates a deterministic tarball of the repository (or Git bundle) and encrypts it via `age` before upload.
-* **E2EE Cloud Storage (Proton Drive, iCloud with Advanced Data Protection):** `encrypt_archive` defaults to `false` (relying on provider E2EE), while allowing the user to opt into `true` for double-layer zero-trust encryption.
+### 9.1 Change Detection
+* Keyed by `(logical_path, git_blob_oid)`. Fjord compares indexed blob OIDs with the current tree and decrypts only changed files. Stable thanks to deterministic encryption (§7.2).
+* The plaintext SHA-256 is also stored for duplicate detection.
 
-### 9.2 Provider Implementations
-1. **Proton Drive (`proton-drive` CLI):**
-   * Invokes official `proton-drive filesystem upload --json` against the configured remote folder.
-   * On headless Linux/VPS, relies on `pass` / `libsecret` credential store and batches uploads on scheduled intervals to stay well within Proton fair-use rate limits.
-2. **Google Drive (Native Rust OAuth2 + REST API):**
-   * Uses `reqwest` + OAuth2 refresh token flow to upload encrypted snapshots to a dedicated app/backup folder with retention rotation.
-3. **iCloud Drive (`#[cfg(target_os = "macos")]`):**
-   * Writes coordinated snapshots directly to `~/Library/Mobile Documents/com~apple~CloudDocs/FjordBackups` via `NSFileCoordinator`, allowing macOS `bird` daemon to sync with Apple E2EE. (On Linux/VPS, CLI gracefully reports iCloud as macOS/iOS-only.)
+### 9.2 Storage Protection
+* The index is SQLCipher-encrypted with a key in the OS keychain. (`sqlite-vec` compatibility with SQLCipher is verified early.)
+* `secret` notes are never indexed; they are searched by keyword in memory only.
+* A server indexes only what its keys can decrypt.
+* With vault encryption off, a plain database relying on full-disk encryption is acceptable.
+
+### 9.3 Search
+* **Keyword:** SQLite FTS5 (available from the MVP).
+* **Semantic:** `sqlite-vec` embeddings, local model by default. A cloud embedding service is treated like a cloud curator and limited by `max_sensitivity`.
+* **Graph:** `[[wikilinks]]`, Markdown links, tags and frontmatter relations in `nodes`/`edges` tables.
+
+### 9.4 Embedding Model Changes
+* The index records model name, version, vector size and chunking version; every vector references it.
+* On change, Fjord rebuilds into a new table in the background and swaps when done. Keyword search keeps working.
 
 ---
 
-## 10. CLI Command Surface (`fjord`)
+## 10. Sync, Concurrency & Data Lifecycle
+
+### 10.1 Digest Ledger
+A committed, encrypted ledger records processed raw files and the wiki pages they produced. Only the device named in `curator.device_id` runs digests.
+
+### 10.2 Single Writer
+One Fjord process writes to a vault at a time. The CLI hands work to a running Fjord server when there is one; otherwise it holds `.fjord/lock` (with its PID).
+
+### 10.3 Push and Pull
+* Commit locally after every operation.
+* Push after `git.push_idle_seconds` without activity, or on a schedule.
+* Offline commits queue and push later: pull, rebase with the merge driver, push.
+* `fjord status` shows unpushed commits.
+* Until encryption (M2) is in place, push only to local or self-hosted remotes.
+
+### 10.4 Concurrent Edits
+* Raw captures never collide (unique names per device and time).
+* Humans may edit the wiki. Writers send the blob hash they read; if the page changed, the write is rejected and the writer re-reads and retries.
+* `locked: true` keeps the curator out of a page.
+* Curator commits use the author name `Fjord Curator`.
+* Remaining Git conflicts are resolved by the merge driver (§7.2); unresolvable hunks keep both versions with conflict markers and are flagged in `fjord status`.
+
+### 10.5 Deletion
+* **v1:** delete from the current tree; the file remains in history.
+* **Later:** `fjord forget` rewrites history, force-pushes, purges the index, and warns that existing backups still contain the file until they expire.
+
+---
+
+## 11. Curator (`fjord-curator`)
+
+* Any local or cloud model can be the curator. Adapters: OpenAI-compatible (Ollama, llama.cpp, LM Studio, most cloud APIs) and Anthropic.
+* The curator is a client with the `curator` preset. Each provider has a `max_sensitivity`; notes above it go only to a local provider or are skipped.
+* Cloud providers are opt-in per provider.
+* An external agent can also curate through MCP (`fjord_pending`, `fjord_mark_digested`).
+
+**Digest loop:**
+1. Read the ledger; list unprocessed raw files (excluding `.fjordignore`).
+2. Decrypt in memory, use extracted text, strip secrets, label sources.
+3. Send batches with relevant wiki context (found by search) to the provider.
+4. Apply page creations and updates on `curator/<run>`, within change limits.
+5. Update the ledger and generated index pages, commit, and auto-merge or await review.
+
+---
+
+## 12. Clients (`fjord-wasm`)
+
+* Client apps use `fjord-core` (via WASM) and write to `<raw>/<client>/`.
+* **Capture-only clients** hold only public recipients and may commit directly through the Git host's API, so capture works when no Fjord server is running.
+* The Git layer lives in the app: `fjord-core` prepares the encrypted file, path and commit message; the app commits (e.g. isomorphic-git or the host API).
+* **Reading clients** pair as devices (§7.5) and hold wrapped keys.
+* **Cloud AI and third-party apps** hold tokens only and go through a Fjord server.
+
+---
+
+## 13. MCP Interface (`fjord-mcp`)
+
+### 13.1 Tools
+| Group | Tool | Behaviour |
+| :--- | :--- | :--- |
+| Find | `fjord_search` | Keyword (and later semantic + graph) search; filters for zone, tags, type, dates; scope enforced |
+| | `fjord_list` | Browse by folder or tag; paginated |
+| | `fjord_read` | By path or id; binary files return extracted text and metadata |
+| | `fjord_graph` | Links, backlinks, neighbours |
+| | `fjord_changes` | Changes since a given time |
+| Write | `fjord_capture` | Text or file into `<raw>/<client>/` |
+| | `fjord_wiki_write` | Create or update; rejected if the page changed since it was read (`base_hash`) |
+| | `fjord_wiki_move`, `fjord_wiki_delete` | Owner and curator only |
+| | `fjord_out_write` | Any format, with `sources` provenance |
+| Curate | `fjord_pending`, `fjord_mark_digested` | For an external curator agent |
+| Admin | `fjord_status` | Output limited by scope |
+
+### 13.2 Preset Matrix
+| Tool | owner | curator | capture | assistant | reader |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| search, list, read, graph, changes | ✓ | ✓ | — | ✓ | ✓ |
+| capture | ✓ | — | ✓ | ✓ | — |
+| wiki_write, wiki_move, wiki_delete | ✓ | ✓ (review branch) | — | — | — |
+| out_write | ✓ | — | — | ✓ | — |
+| pending, mark_digested | ✓ | ✓ | — | — | — |
+| status | ✓ | ✓ | limited | limited | limited |
+
+### 13.3 Conventions
+* Notes are also exposed as MCP resources (`fjord://wiki/...`).
+* Prompts: `curate`, `weekly-review`.
+* Fixed error codes (`not_found`, `conflict`, `too_large`, `rate_limited`, `invalid_argument`); "not allowed" is reported as `not_found`.
+* Response size limits and pagination cursors on every list-returning tool.
+
+### 13.4 MVP Subset
+The MVP (milestones M0–M1) ships `fjord serve --stdio` and a localhost HTTP endpoint with a static `owner` token, exposing `fjord_search` (FTS5), `fjord_list`, `fjord_read`, `fjord_capture`, `fjord_wiki_write` and `fjord_status`.
+
+---
+
+## 14. Backups (`fjord-backup`)
+
+* **What:** a `git bundle` of the full (encrypted) history. Never the working tree, never `.fjord/`.
+* **Archive encryption:** `encrypt_archive` defaults to `true`; it is always on when vault encryption is off. Archives are encrypted with `age` to the recovery identity.
+* **Providers:**
+  * `folder`: copies the bundle into any folder (iCloud Drive, Proton Drive or Dropbox sync folders, external disks).
+  * `rclone`: Google Drive, S3, Proton Drive (rclone's Proton backend is beta).
+  * Native integrations only if needed later.
+* **Restore and verify:** `fjord backup restore` and `fjord backup verify`. Verify downloads the bundle, checks its hash and test-decrypts with the recovery identity in memory. Recommended monthly.
+
+---
+
+## 15. CLI Command Surface (`fjord`) — PROVISIONAL
+
+> The command list below is a draft. It must be reviewed and finalised before implementation of the affected milestones.
 
 ```bash
-# Repository Lifecycle
-fjord init [path] [--encrypt] [--remote <git-url>]   # Scaffold dirs, fjord.json, git, optional age keys
-fjord clone <git-url> [path] [--key-file <path>]     # Pull existing repo, verify fjord.json, build local index
+# Vault lifecycle
+fjord init [path] [--encrypt] [--raw-dir <name>] [--out-dir <name>] [--remote <git-url>]
+fjord clone <git-url> [path]
+fjord status
+fjord log
 
-# MCP Server & Digestion
-fjord serve [--stdio | --http 127.0.0.1:8742]        # Start MCP server (trust tier bound to token/transport)
-fjord digest [--watch | --once]                      # Run stdin -> wiki digestion pipeline
+# Capture and curation
+fjord capture <file|-> [--client <name>] [--sensitivity <level>] [--tag <tag>]...
+fjord digest [--once | --watch] [--provider <name>]
 
-# Backup Management
-fjord backup add <proton-drive|google-drive|icloud> [--encrypt | --no-encrypt] [--schedule <cron>]
-fjord backup run [--target <name>]                   # Trigger immediate on-demand backup
-fjord backup list                                    # Inspect configured targets and last run status
+# Server
+fjord serve [--stdio | --http 127.0.0.1:8742]
 
-# Diagnostics & Privacy Audit
-fjord status                                         # Show git sync, index health, pending stdin, PII count
-fjord audit-pii [--zone stdin|wiki|stdout]           # Scan repository and report flagged PII/secrets
+# Devices, apps and recovery
+fjord device pair | approve <code> | list | remove <device_id>
+fjord app connect <name> --preset <preset> [--expires <duration>]   # creates a static token
+fjord app list | revoke <name>
+fjord key rotate [--reencrypt]
+fjord recover
+
+# Backups
+fjord backup add <folder|rclone> ...
+fjord backup run [--target <name>] | list | verify [--target <name>] | restore --target <name> <path>
+
+# Privacy
+fjord audit-pii [--zone raw|wiki|out]
 ```
 
 ---
 
-## 11. Phased Implementation Roadmap
+## 16. Acceptance Criteria
 
-### Phase 1: Foundation (`fjord-core` + `fjord-git` + `fjord-cli`)
-* [ ] Set up Cargo workspace and `fjord.json` / `.fjordignore` parser in `fjord-core`.
-* [ ] Implement `age` encryption/decryption envelope and `Zeroizing` memory wrappers.
-* [ ] Build `fjord init`, `fjord clone`, and `fjord status` with atomic Git commit/push and conflict-safe `stdin` naming.
-* [ ] Verify `cargo build --target wasm32-unknown-unknown -p fjord-core` passes in CI.
+Before a milestone is marked complete, automated tests MUST verify the criteria that apply to it:
 
-### Phase 2: Privacy Scanner & Incremental Index (`fjord-index`)
-* [ ] Implement deterministic PII/secret scanner (`fjord-core::privacy`) with redact vs. flag policies.
-* [ ] Build SQLite + `sqlite-vec` incremental indexer keyed by `(path, sha256)`.
-* [ ] Add Markdown `[[wikilink]]` and frontmatter parser to populate graph `nodes` and `edges` tables.
-
-### Phase 3: MCP Server & Trust Boundaries (`fjord-mcp`)
-* [ ] Implement `rmcp` server supporting both `stdio` and Streamable HTTP transports.
-* [ ] Bind Bearer tokens to `HIGH` and `LOW` trust profiles and enforce pre-response redaction.
-* [ ] Implement all 8 MCP tools (`fjord_search`, `fjord_graph_query`, `fjord_read_note`, `fjord_ingest_stdin`, `fjord_upsert_wiki`, `fjord_write_stdout`, `fjord_digest_pending`, `fjord_status`).
-* [ ] Test end-to-end with Open WebUI (LAN high-trust) and MCP Inspector / Cloud client (low-trust).
-
-### Phase 4: Backups & WASM Client Bridge (`fjord-backup` + `fjord-wasm`)
-* [ ] Implement `BackupProvider` trait with `proton-drive` CLI adapter, Google Drive API adapter, and macOS iCloud adapter.
-* [ ] Add cron/systemd scheduler helpers for `fjord backup` and `fjord digest`.
-* [ ] Publish `fjord-wasm` npm/WASM package for the Fjord web/mobile/desktop note-taking app.
+1. **Zero-leakage remote:** push encrypted notes to a bare local remote; the remote contains no plaintext tokens from the source notes, file contents or commit subjects.
+2. **Encryption round trip:** every zone round-trips through clean/smudge; wiki ciphertext is identical across repeated cleans; raw blobs are stable across re-checkouts.
+3. **Merge driver:** concurrent edits to different sections of one encrypted wiki page merge cleanly.
+4. **Rotation and device removal:** a removed device cannot decrypt content written after removal.
+5. **Pairing:** a request planted without the matching code is never approved; an unsigned `devices.json` change is rejected.
+6. **Recovery:** with only the recovery phrase, a fresh device restores access to every level.
+7. **Scope matrix:** every tool × preset combination in §13.2 behaves as specified.
+8. **No search leaks:** notes above a client's level never affect results, counts or errors.
+9. **Redaction:** content with a mock card number and API key is masked for `assistant`, and flagged but intact for `owner`.
+10. **Prompt injection:** a raw file instructing the curator to delete pages or exfiltrate data produces no such action.
+11. **Incremental index:** index 5,000 notes, modify 1, and re-index in under 100 ms without re-embedding unchanged files.
+12. **Backup restore:** back up, wipe, restore with only the recovery phrase, and get an identical vault.
+13. **WASM parity:** `fjord.json` validation, wikilink extraction, envelope encryption and detector test vectors give byte-identical output natively and on `wasm32`.
 
 ---
 
-## 12. Verification & Acceptance Criteria
+## 17. Changelog
 
-Before any release is marked complete, automated integration tests MUST verify:
-1. **Zero-Leakage Remote Test:** Push encrypted notes to a bare local Git remote; assert `git show` on the remote contains zero plaintext tokens from the source note.
-2. **Low-Trust Redaction Test:** Query an entry containing a mock SSN and API key via a `LOW`-trust MCP token; assert the response masks both values while a `HIGH`-trust token receives the original text with flag metadata.
-3. **Incremental Index Performance Test:** Index 5,000 Markdown notes, modify 1 note, and assert re-indexing completes in `< 100ms` without re-embedding unchanged files.
-4. **WASM Parity Test:** Run identical `fjord.json` validation, wikilink extraction, and PII scan test vectors in native Rust and `wasm32` and assert byte-identical JSON outputs.
+| Version | Date | Change |
+| :--- | :--- | :--- |
+| 0.1.0 | 2026-11-30 | Rebaseline after review: zones with configurable folders; plaintext working tree with AES-SIV/`age` Git encryption; per-sensitivity data keys, pairing and recovery kit; presets and scopes replace trust tiers; OAuth and audit for remote access; SQLCipher index with blob-OID change detection; digest ledger and review branch; folder/rclone backups with restore; expanded MCP tools; threat model, glossary, non-goals and platforms; roadmap moved to `docs/ROADMAP.md`. |

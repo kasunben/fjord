@@ -1,0 +1,40 @@
+# Epic M0 — Foundation
+
+**Goal:** a local vault that can be created, captured into and inspected, with every change committed to Git.
+**Platforms:** macOS and Linux.
+**Out of scope:** encryption, remotes, indexing, MCP.
+
+#### 0.1 — Cargo workspace and crate skeletons
+* **Spec:** §2, §5
+* **Deliverables:** workspace `Cargo.toml`; empty crates `fjord-core`, `fjord-git`, `fjord-index`, `fjord-mcp`, `fjord-curator`, `fjord-backup`, `fjord-cli`, `fjord-wasm`.
+* **Done when:** `cargo build --workspace` and `cargo check --target wasm32-unknown-unknown -p fjord-core` pass.
+
+#### 0.2 — `fjord.json` model, parser and schema
+* **Spec:** §6.2, §6.3
+* **Deliverables:** typed model and validation in `fjord-core`; `schemas/fjord-v1.json`.
+* **Done when:** valid and invalid fixtures are accepted and rejected; zone folder names default to `raw`, `wiki`, `out`.
+
+#### 0.3 — `fjord init` with configurable zone folders
+* **Spec:** §6.1, §6.2, §15
+* **Deliverables:** `fjord init [path] [--raw-dir] [--out-dir]` creating the layout, `fjord.json`, `.gitignore`, `.fjordignore`, a `device_id`, and the first commit.
+* **Done when:** `fjord init --raw-dir stdin --out-dir stdout` produces a vault using those folders.
+
+#### 0.4 — Note format
+* **Spec:** §6.4, §6.5
+* **Deliverables:** wiki frontmatter parse/serialise and raw `.meta.json` sidecar in `fjord-core`, with ULID ids.
+* **Done when:** round-trip tests pass natively and on `wasm32`.
+
+#### 0.5 — `fjord capture`
+* **Spec:** §6.4, §2 invariant 5
+* **Deliverables:** `fjord capture <file|->` writing `<raw>/<client>/<timestamp>-<device_id>[-<slug>].<ext>` plus sidecar; `raw.max_file_mb` enforcement; `.fjordignore` respected.
+* **Done when:** concurrent captures never collide and raw files are never overwritten.
+
+#### 0.6 — Local Git commits and single-writer lock
+* **Spec:** §2 invariant 2, §10.2
+* **Deliverables:** commit-per-operation in `fjord-git`; `.fjord/lock` handling.
+* **Done when:** a second writer waits or fails cleanly while the lock is held.
+
+#### 0.7 — `fjord status`
+* **Spec:** §10.3, §15
+* **Deliverables:** counts per zone, uncommitted and unpushed changes.
+* **Done when:** output matches a fixture vault.

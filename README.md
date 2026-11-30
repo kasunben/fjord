@@ -21,7 +21,8 @@ Fjord stores your personal knowledge base as plain, human-readable files in a lo
 .
 ├── crates/                 # Rust workspace crates (core, cli, mcp, wasm)
 ├── docs/
-│   ├── ROADMAP.md          # Epics and milestone delivery plan
+│   ├── ROADMAP.md          # Milestones, task IDs, and status
+│   ├── epics/              # Per-milestone task blocks
 │   ├── development-workflow.md  # Trunk model, branching, and inner-loop checks
 │   └── ci.md               # Streamlined CI triggers and release gates
 ├── scripts/
@@ -42,7 +43,7 @@ Fjord uses a protected two-trunk Git workflow:
 
 1. **`main`** — Protected production/release trunk. Receives merge commits exclusively from `develop` via reviewed PRs.
 2. **`develop`** — Permanent active integration trunk. All feature, fix, docs, and chore branches fork from `develop`.
-3. **Working Branches** — Named `<type>/<short-kebab-slug>` (e.g., `feat/e01-t01-cargo-workspace`, `fix/mcp-redaction-bypass`) using [Conventional Commits v1.0.0](https://www.conventionalcommits.org/en/v1.0.0/).
+3. **Working Branches** — Named `<type>/<short-kebab-slug>` (e.g., `feat/m0-t01-cargo-workspace`, `fix/mcp-redaction-bypass`) using [Conventional Commits v1.0.0](https://www.conventionalcommits.org/en/v1.0.0/).
 
 ### Quick Start
 
