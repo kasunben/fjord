@@ -1,5 +1,7 @@
-## name: fj-create-pr
+---
+name: fj-create-pr
 description: Open a draft GitHub pull request targeting develop (or a release promotion PR into main) following Fjord's branch naming, Conventional Commits v1.0.0, CI rules, and verification checklist.
+---
 
 # /fj-create-pr
 
