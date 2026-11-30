@@ -24,7 +24,7 @@ Read [`AGENTS.md`](AGENTS.md), [`SPEC.md`](SPEC.md), [`docs/development-workflow
   ```
 
 * **Optional External Tools (for specific features/tests):**
-  * `proton-drive` CLI (for testing `fjord-backup` Proton Drive integration)
+  * `rclone` (for testing the `fjord-backup` rclone provider)
   * `gh` CLI (for creating draft PRs and release promotions)
 
 ### Local Bootstrap
@@ -58,7 +58,7 @@ Every working branch cut from `develop` MUST follow `<type>/<short-kebab-slug>` 
 
 | Prefix | Purpose | Example |
 | :--- | :--- | :--- |
-| `feat/` | New features, crates, CLI commands, or MCP tools | `feat/e01-t01-cargo-workspace` |
+| `feat/` | New features, crates, CLI commands, or MCP tools | `feat/m0-t01-cargo-workspace` |
 | `fix/` | Bug fixes, security patches, or privacy regressions | `fix/mcp-pii-redaction-bypass` |
 | `docs/` | Documentation, `SPEC.md`, RFCs, ADRs, or skill guides | `docs/ci-trigger-matrix` |
 | `chore/` | Tooling, dependencies, scripts, or skill sync maintenance | `chore/sync-claude-skills` |
@@ -130,7 +130,7 @@ Use a concise crate or subsystem scope when applicable: `core`, `git`, `index`, 
 
 ```text
 feat(core): add age envelope encryption for note payloads
-fix(mcp): redact PII before serializing low-trust responses
+fix(mcp): redact PII before serializing assistant responses
 docs(ci): document main and develop-to-main CI trigger matrix
 feat(core)!: switch vault manifest format to fjord.json v2
 
@@ -168,9 +168,9 @@ cargo check --target wasm32-unknown-unknown -p fjord-core
 
 * **Quick Ideas / Bugs:** Open an issue with clear reproduction steps or expected behavior.
 * **Exploratory Investigations:** Add a short research note under `docs/research/` before committing to an implementation.
-* **Major Design Changes:** Write an **RFC** in `docs/rfcs/` covering motivation, design, alternatives, trade-offs, and security/privacy impact (`fjord-core` WASM impact, encryption, PII/trust tiers).
+* **Major Design Changes:** Write an **RFC** in `docs/rfcs/` covering motivation, design, alternatives, trade-offs, and security/privacy impact (`fjord-core` WASM impact, encryption, PII/access scopes).
 * **Settled Decisions:** Record lasting architectural choices and rejected alternatives as an **ADR** in `docs/adrs/`.
 
 ## Contributor Expectations
 
-By submitting a contribution to **Fjord**, you agree that your work may be distributed under the repository's license and that you have verified your changes do not introduce plaintext secret/PII leaks, break `wasm32-unknown-unknown` compatibility in `fjord-core`, or weaken trust-tier enforcement in `fjord-mcp`.
+By submitting a contribution to **Fjord**, you agree that your work may be distributed under the repository's license and that you have verified your changes do not introduce plaintext secret/PII leaks, break `wasm32-unknown-unknown` compatibility in `fjord-core`, or weaken scope enforcement in `fjord-mcp`.

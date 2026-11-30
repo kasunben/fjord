@@ -43,16 +43,16 @@ Per [`docs/ci.md`](docs/ci.md), GitHub Actions CI runs **only** on `main` commit
 1. **WASM Purity in `fjord-core`:**
    * `crates/fjord-core` MUST compile cleanly for `wasm32-unknown-unknown` (`cargo check --target wasm32-unknown-unknown -p fjord-core`).
    * Never introduce OS filesystem (`std::fs`), network sockets, threads, or process spawning inside `fjord-core`.
-2. **Zero-Plaintext Encrypted Remotes:**
-   * Encrypted note paths and vault payloads MUST never be written unencrypted to `/tmp`, Git trees, or logs.
+2. **Zero Plaintext Leaves Trusted Devices:**
+   * With vault encryption on, Git objects, remotes, backups, logs, and temp files (`/tmp`) MUST contain only ciphertext. Plaintext is allowed only in memory and in the owner's local working tree (`SPEC.md` §7.1).
    * All key material and decrypted buffers MUST be wrapped in `zeroize::Zeroizing<T>`.
-3. **Server-Enforced MCP Trust Tiers (`fjord-mcp`):**
-   * `TrustTier` (`High` vs. `Low`) MUST be resolved exclusively from authenticated transport / Bearer token configuration—never from tool arguments, prompts, or unauthenticated headers.
-   * `TrustTier::Low` responses MUST pass through `fjord-core::privacy` redaction **before** JSON serialization, and `sensitivity: high` notes MUST be blocked entirely.
+3. **Server-Enforced MCP Scopes (`fjord-mcp`):**
+   * A client's preset and scope (`owner`, `curator`, `capture`, `assistant`, `reader`) MUST be resolved exclusively from authenticated transport, OAuth grant, or token configuration—never from tool arguments, prompts, or unauthenticated headers. Default deny.
+   * Notes above a client's `max_sensitivity` MUST be invisible (reported as `not_found`, never affecting search results or counts), and redacting presets MUST pass responses through `fjord-core` privacy redaction **before** JSON serialization (`SPEC.md` §8).
 4. **No Secret or PII Logging:**
    * `tracing` macros (`info!`, `debug!`, `warn!`, `error!`) MUST never emit decrypted note bodies, user queries containing PII, Bearer tokens, or private keys.
 5. **Safe External Process Spawning (`fjord-git`, `fjord-backup`):**
-   * External binaries (`git`, `proton-drive`) MUST receive arguments via structured `std::process::Command::args` arrays—never via shell string interpolation (`sh -c`).
+   * External binaries (`git`, `rclone`) MUST receive arguments via structured `std::process::Command::args` arrays—never via shell string interpolation (`sh -c`).
 
 ---
 

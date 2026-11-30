@@ -19,7 +19,7 @@ Fjord uses a strict two-branch trunk model so active development never destabili
 | `develop` | **Permanent active working branch.** Never deleted or force-pushed. All task, feature, bugfix, docs, refactor, test, and ci branches MUST be cut from an up-to-date `develop` and integrated back via **rebase and merge**. |
 
 ### Working Branch Naming (`<type>/<short-kebab-slug>`)
-Every branch cut from `develop` MUST use lowercase kebab-case with a valid prefix (`feat/`, `fix/`, `docs/`, `chore/`, `refactor/`, `test/`, `ci/`), e.g., `feat/e01-t01-cargo-workspace` or `fix/mcp-pii-redaction`. See [`CONTRIBUTING.md`](../CONTRIBUTING.md) for the full prefix table.
+Every branch cut from `develop` MUST use lowercase kebab-case with a valid prefix (`feat/`, `fix/`, `docs/`, `chore/`, `refactor/`, `test/`, `ci/`), e.g., `feat/m0-t01-cargo-workspace` or `fix/mcp-pii-redaction`. See [`CONTRIBUTING.md`](../CONTRIBUTING.md) for the full prefix table.
 
 ### Commit Convention (Conventional Commits v1.0.0)
 All commits and PR titles MUST follow [Conventional Commits v1.0.0](https://www.conventionalcommits.org/en/v1.0.0/):
@@ -61,7 +61,7 @@ cargo check --target wasm32-unknown-unknown -p fjord-core
 ./scripts/check-skills-sync.sh
 ```
 
-* If the diff touches `fjord-core` (crypto/privacy), `fjord-git`, `fjord-mcp`, `fjord-backup`, or CLI auth/keys, run `/fj-security-check` to verify zero-plaintext encrypted remotes, server-enforced `TrustTier` redaction, safe `Command::args` execution, and zero PII/token logging.
+* If the diff touches `fjord-core` (crypto/privacy), `fjord-git`, `fjord-mcp`, `fjord-backup`, or CLI auth/keys, run `/fj-security-check` to verify zero-plaintext encrypted remotes, server-enforced scopes and redaction, safe `Command::args` execution, and zero PII/token logging.
 * Agents report results as a compact **Pass/Fail Summary Table** rather than pasting raw compiler logs.
 
 ### Phase 4: Documentation & State Closeout (`/fj-update-task-docs`)

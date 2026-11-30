@@ -45,7 +45,7 @@ When triggered on `main` or an eligible `develop -> main` PR, the pipeline execu
    ```bash
    cargo test --workspace
    ```
-   *(Includes zero-plaintext encrypted remote tests, `TrustTier::High` vs. `TrustTier::Low` redaction tests, and incremental SQLite indexing tests.)*
+   *(Includes zero-plaintext encrypted remote tests, preset/scope enforcement and redaction tests, and incremental SQLite indexing tests.)*
 5. **Mirrored Agent Skills Parity (`skills-sync`):**
    ```bash
    ./scripts/check-skills-sync.sh
