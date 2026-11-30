@@ -17,8 +17,10 @@ pub struct WikiWriteArgs {
     /// wiki/concepts/fjords.md.
     pub path: String,
     /// The whole page in Markdown, optionally with YAML frontmatter (title,
-    /// type, sensitivity, tags, sources). Fjord sets id, created and
-    /// updated. Without frontmatter an existing page keeps its own, and
+    /// type, sensitivity, tags, sources). Fjord assigns id (leave it out,
+    /// or send back the page's own) and sets updated. A page's created time
+    /// is kept; send one only for a page that has none, or Fjord sets it on
+    /// a new page. Without frontmatter an existing page keeps its own, and
     /// leaving out sensitivity keeps the page's level.
     pub content: String,
     /// To update a page, the `hash` that `fjord_read` returned for it; leave

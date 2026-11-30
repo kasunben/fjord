@@ -5,7 +5,7 @@ mod common;
 use std::{fs, time::Duration};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use common::{PAGE_ID, Vault, paths};
+use common::{PAGE_ID, RAW_ID, Vault, paths};
 use fjord_core::{access::Preset, access::Sensitivity, note::WikiNote, sidecar::RawSidecar};
 use serde_json::{Value, json};
 
@@ -543,4 +543,94 @@ async fn capture_never_writes_through_a_symlink() {
     assert_eq!(code, "invalid_argument");
     assert!(message.contains("symlink"), "{message}");
     assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn wiki_write_assigns_page_ids_itself() {
+    let vault = Vault::new();
+    let client = vault.client(Preset::Owner).await;
+    let borrowed = format!("---\nid: {RAW_ID}\n---\nmine now\n");
+
+    // A new page cannot take an id, such as a raw source's.
+    assert_eq!(
+        client
+            .code(
+                "fjord_wiki_write",
+                json!({ "path": "wiki/thief.md", "content": borrowed })
+            )
+            .await,
+        "invalid_argument"
+    );
+    assert!(!vault.root().join("wiki/thief.md").exists());
+    let raw = client.ok("fjord_read", json!({ "id": RAW_ID })).await;
+    assert_eq!(raw["path"], "stdin/cli/clip.txt");
+
+    // Nor can a page that has none.
+    vault.write("wiki/plain.md", "plain\n");
+    let read = client
+        .ok("fjord_read", json!({ "path": "wiki/plain.md" }))
+        .await;
+    assert_eq!(
+        client
+            .code(
+                "fjord_wiki_write",
+                json!({ "path": "wiki/plain.md", "content": borrowed, "base_hash": read["hash"] })
+            )
+            .await,
+        "invalid_argument"
+    );
+    assert_eq!(vault.text("wiki/plain.md"), "plain\n");
+
+    // Sending a page back as it was read, with its own id, is fine.
+    let read = client.ok("fjord_read", json!({ "path": PAGE })).await;
+    let written = client
+        .ok(
+            "fjord_wiki_write",
+            json!({ "path": PAGE, "content": read["content"], "base_hash": read["hash"] }),
+        )
+        .await;
+    assert_eq!(written["id"], PAGE_ID);
+}
+
+#[tokio::test]
+async fn wiki_write_leaves_an_unreadable_page_for_a_person() {
+    let vault = Vault::new();
+    let client = vault.client(Preset::Owner).await;
+    let pages: [(&str, &[u8], &str); 2] = [
+        (
+            "wiki/broken.md",
+            b"---\nsensitivity: secret\ntags: one\n---\nx\n",
+            "line 3",
+        ),
+        ("wiki/latin1.md", b"caf\xe9\n", "UTF-8"),
+    ];
+    for (path, bytes, why) in pages {
+        fs::write(vault.root().join(path), bytes).unwrap();
+        let read = client.ok("fjord_read", json!({ "path": path })).await;
+        let before = (vault.subjects(), vault.uncommitted());
+        let (code, message) = client
+            .call(
+                "fjord_wiki_write",
+                json!({ "path": path, "content": "new\n", "base_hash": read["hash"] }),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(code, "invalid_argument", "{path}");
+        assert!(message.contains(why), "{message}");
+        assert_eq!(fs::read(vault.root().join(path)).unwrap(), bytes);
+        assert_eq!((vault.subjects(), vault.uncommitted()), before);
+    }
+
+    // A byte order mark does not hide a page's sensitivity.
+    let path = "wiki/marked.md";
+    vault.write(path, "\u{feff}---\nsensitivity: secret\n---\nv1\n");
+    let read = client.ok("fjord_read", json!({ "path": path })).await;
+    client
+        .ok(
+            "fjord_wiki_write",
+            json!({ "path": path, "content": "v2\n", "base_hash": read["hash"] }),
+        )
+        .await;
+    let fm = WikiNote::parse(&vault.text(path)).unwrap().frontmatter;
+    assert_eq!(fm.sensitivity, Some(Sensitivity::Secret));
 }

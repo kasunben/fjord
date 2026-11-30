@@ -268,7 +268,7 @@ Start the MCP server. `--stdio` runs with the `owner` preset. `--http` listens o
 
 * `since` and `until` take a day (`2026-11-30`, UTC, inclusive) or an RFC 3339 time.
 * `fjord_read` sends the text of Markdown, plain text and JSON files in parts of at most 64 KB (`content` is `null` for other files). Search words must all match, and secret notes are not searched.
-* `fjord_wiki_write` creates a page, or replaces it when `base_hash` is the `hash` from `fjord_read`; otherwise it reports `conflict`. Pages are at most 1 MB. It keeps the page's `id`, `created` and, when left out, `sensitivity`; content without frontmatter keeps the page's own. Each write is one commit (`fjord: create wiki page` or `fjord: update wiki page`), preceded by `fjord: save wiki page before update` when the page held an uncommitted edit.
+* `fjord_wiki_write` creates a page, or replaces it when `base_hash` is the `hash` from `fjord_read`; otherwise it reports `conflict`. Pages are at most 1 MB. Fjord assigns the page's `id` (leave it out, or send back the page's own), keeps `created` (a page without one takes the one sent) and, when left out, `sensitivity`; content without frontmatter keeps the page's own. A page that is not UTF-8, or whose frontmatter cannot be read, is refused (`invalid_argument`) until fixed by hand. Each write is one commit (`fjord: create wiki page` or `fjord: update wiki page`), preceded by `fjord: save wiki page before update` when the page held an uncommitted edit.
 * `fjord_capture` follows `raw.max_file_mb` (`too_large`) and `.fjordignore`.
 
 To use it from an MCP client such as Claude Code, register the command `fjord --vault /path/to/vault serve --stdio`.

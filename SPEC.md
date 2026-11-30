@@ -469,7 +469,7 @@ One Fjord process writes to a vault at a time. The CLI hands work to a running F
 | Admin | `fjord_status` | Output limited by scope |
 
 * **`fjord_read`** returns metadata, the blob `hash` of the bytes read, and the file's whole text (frontmatter included) for Markdown, plain text and JSON in UTF-8; `content` is `null` for other files until extraction arrives (M3). Text comes in parts of at most 64 KB with a `next_cursor`. It opens only files that search and list show, spelled exactly. An id used by several files is a `conflict` that names them.
-* **`fjord_wiki_write`** takes a vault-relative `.md` path in the wiki and the whole page (at most 1 MB). Fjord keeps the page's `id` and `created`, sets `updated`, keeps the sensitivity when it is left out, and keeps all frontmatter when the content has none.
+* **`fjord_wiki_write`** takes a vault-relative `.md` path in the wiki and the whole page (at most 1 MB). Fjord assigns the page's `id`, which never changes: a new page must leave it out, and any other id than the page's own is `invalid_argument`. It keeps `created` (a page without one takes the writer's, and a new page otherwise gets the time of writing), sets `updated`, keeps the sensitivity when it is left out, and keeps all frontmatter when the content has none. A page that is not UTF-8, or whose frontmatter cannot be read, is not replaced: a person fixes it first.
 
 ### 13.2 Preset Matrix
 | Tool | owner | curator | capture | assistant | reader |

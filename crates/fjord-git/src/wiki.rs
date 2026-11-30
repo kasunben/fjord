@@ -178,9 +178,9 @@ pub fn write_page(vault: &Vault, git: &Git, request: &Request<'_>) -> Result<Wri
     let now_ms = ids::now_ms().map_err(|e| io_error("cannot read the clock", e))?;
     let old = previous
         .as_deref()
-        .and_then(|bytes| std::str::from_utf8(bytes).ok())
-        .and_then(|text| WikiNote::parse(text).ok())
-        .map(|note| note.frontmatter);
+        .map(|bytes| stored_frontmatter(path, bytes))
+        .transpose()?
+        .unwrap_or_default();
     let note = complete(note, has_frontmatter, old, exists, now_ms)?;
     let id = note.frontmatter.id.clone().unwrap_or_default();
     let text = note.to_markdown();
@@ -257,31 +257,50 @@ fn check_page_path(vault: &Vault, path: &str) -> Result<(), WriteError> {
     Ok(())
 }
 
-/// Fill in the frontmatter Fjord maintains: a page keeps its id and
-/// creation time, `updated` is now, and leaving out the frontmatter or the
-/// sensitivity never drops what the page had.
+/// The frontmatter of the page being replaced. A page that cannot be read
+/// is left for a person to fix: replacing it could drop its id or its
+/// sensitivity.
+fn stored_frontmatter(path: &str, bytes: &[u8]) -> Result<Frontmatter, WriteError> {
+    let unreadable = |why: String| {
+        WriteError::Invalid(format!("{path} {why}; fix it by hand before writing to it"))
+    };
+    let text = std::str::from_utf8(bytes).map_err(|_| unreadable("is not UTF-8 text".into()))?;
+    // Some editors start a file with a byte order mark.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    WikiNote::parse(text)
+        .map(|note| note.frontmatter)
+        .map_err(|e| unreadable(format!("has frontmatter that cannot be read ({e})")))
+}
+
+/// Fill in the frontmatter Fjord maintains: Fjord assigns a page's id,
+/// which then never changes; `created` is kept, else taken from the writer,
+/// else set for a new page; `updated` is now. Leaving out the frontmatter or
+/// the sensitivity never drops what the page had.
 fn complete(
     mut note: WikiNote,
     has_frontmatter: bool,
-    old: Option<Frontmatter>,
+    old: Frontmatter,
     exists: bool,
     now_ms: u64,
 ) -> Result<WikiNote, WriteError> {
-    let old = old.unwrap_or_default();
     let fm = &mut note.frontmatter;
     if !has_frontmatter {
         *fm = old.clone();
     }
-    if let (Some(kept), Some(sent)) = (&old.id, &fm.id)
-        && kept != sent
-    {
-        return Err(WriteError::Invalid(format!(
-            "this page's id is {kept}; a page's id never changes"
-        )));
-    }
-    let id = match old.id.or_else(|| fm.id.take()) {
-        Some(id) => id,
-        None => ids::new_ulid(now_ms).map_err(|e| io_error("cannot make an id", e))?,
+    // An id a writer picked could point `fjord_read` at the wrong note.
+    let id = match (old.id, fm.id.take()) {
+        (Some(kept), Some(sent)) if kept != sent => {
+            return Err(WriteError::Invalid(format!(
+                "this page's id is {kept}; a page's id never changes"
+            )));
+        }
+        (Some(kept), _) => kept,
+        (None, Some(_)) => {
+            return Err(WriteError::Invalid(
+                "Fjord assigns page ids; leave id out".into(),
+            ));
+        }
+        (None, None) => ids::new_ulid(now_ms).map_err(|e| io_error("cannot make an id", e))?,
     };
     let now = Timestamp::from_unix_seconds(now_ms / 1000);
     fm.id = Some(id);
