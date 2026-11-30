@@ -16,4 +16,13 @@ path = "src/main.rs"
 workspace = true
 
 [dependencies]
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive"] }
 fjord-core.workspace = true
+fjord-git.workspace = true
+gethostname = "1.1.0"
+getrandom = "0.4.3"
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile = "3.27.0"

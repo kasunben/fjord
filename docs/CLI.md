@@ -84,12 +84,18 @@ fjord init [path] [--raw-dir <name>] [--out-dir <name>] [--encrypt] [--remote <g
 ```
 Create a new vault: folders, `fjord.json`, `.gitignore`, `.fjordignore`, this device's ID, and the first commit. Asks for folder names, whether to encrypt, and (with encryption) shows the recovery kit and asks the user to confirm it. Spec: §6, §7.6.
 
+* The target folder must not exist yet or be empty (a `.DS_Store` is fine). Fjord refuses an existing vault or Git repository.
+* Folder names are validated before anything is written; an invalid name exits with code 2.
+* The device name is this machine's hostname. The device ID is stored locally in `.fjord/device.json`.
+* The first commit uses your Git identity; if none is configured, that one commit is authored as `Fjord <fjord@localhost>`.
+* If anything fails, everything `fjord init` created is removed so it can be run again.
+
 | Option | Meaning |
 | :--- | :--- |
 | `--raw-dir <name>` | Folder for the raw zone (default `raw`) |
 | `--out-dir <name>` | Folder for the out zone (default `out`) |
-| `--encrypt` | Turn on vault encryption (available from M2) |
-| `--remote <git-url>` | Set the Git remote |
+| `--encrypt` | Turn on vault encryption (available from M2; until then it exits with an error) |
+| `--remote <git-url>` | Record the Git remote as `origin`; nothing is pushed |
 
 ### `fjord status`
 ```bash

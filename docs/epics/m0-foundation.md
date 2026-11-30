@@ -14,7 +14,7 @@
 * **Deliverables:** typed model and validation in `fjord-core`; `schemas/fjord-v1.json`.
 * **Done when:** valid and invalid fixtures are accepted and rejected; zone folder names default to `raw`, `wiki`, `out`.
 
-#### 0.3 — `fjord init` with configurable zone folders
+#### ✅ 0.3 — `fjord init` with configurable zone folders
 * **Spec:** §6.1, §6.2; [`CLI.md`](../CLI.md) §3
 * **Deliverables:** `fjord init [path] [--raw-dir] [--out-dir]` (interactive, with flags for every answer) creating the layout, `fjord.json`, `.gitignore`, `.fjordignore`, a `device_id`, and the first commit.
 * **Done when:** `fjord init --raw-dir stdin --out-dir stdout` produces a vault using those folders.

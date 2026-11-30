@@ -13,6 +13,7 @@ extern crate alloc;
 pub mod access;
 pub mod id;
 pub mod manifest;
+pub mod vault;
 pub mod zone;
 
 /// Fjord version, taken from the workspace package version.
