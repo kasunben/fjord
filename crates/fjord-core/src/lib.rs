@@ -11,7 +11,9 @@
 extern crate alloc;
 
 pub mod access;
+pub mod capture;
 pub mod id;
+pub mod ignore;
 pub mod manifest;
 pub mod note;
 pub mod sidecar;

@@ -24,7 +24,7 @@
 * **Deliverables:** wiki frontmatter parse/serialise and raw `.meta.json` sidecar in `fjord-core`, with ULID ids.
 * **Done when:** round-trip tests pass natively and on `wasm32`.
 
-#### 0.5 — `fjord capture`
+#### ✅ 0.5 — `fjord capture`
 * **Spec:** §6.4, §2 invariant 5
 * **Deliverables:** `fjord capture <file|->` writing `<raw>/<client>/<timestamp>-<device_id>[-<slug>].<ext>` plus sidecar; `raw.max_file_mb` enforcement; `.fjordignore` respected.
 * **Done when:** concurrent captures never collide and raw files are never overwritten.

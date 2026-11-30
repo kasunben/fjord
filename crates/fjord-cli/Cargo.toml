@@ -17,7 +17,7 @@ workspace = true
 
 [dependencies]
 anyhow = "1.0.105"
-clap = { version = "4.6.10", features = ["derive"] }
+clap = { version = "4.6.10", features = ["derive", "env"] }
 fjord-core.workspace = true
 fjord-git.workspace = true
 gethostname = "1.1.0"

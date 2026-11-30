@@ -1,9 +1,12 @@
 //! The `fjord` command-line interface (see `docs/CLI.md`).
 
+mod capture;
+mod ids;
 mod init;
 mod prompt;
+mod vault;
 
-use std::process::ExitCode;
+use std::{path::PathBuf, process::ExitCode};
 
 use clap::{Parser, Subcommand};
 
@@ -14,6 +17,10 @@ pub const EXIT_USAGE: u8 = 2;
 #[derive(Debug, Parser)]
 #[command(name = "fjord", version, about)]
 struct Cli {
+    /// Use this vault instead of finding one from the current folder.
+    #[arg(long, global = true, env = "FJORD_VAULT", value_name = "PATH")]
+    vault: Option<PathBuf>,
+
     /// Accept confirmations and defaults; never prompt.
     #[arg(long, global = true)]
     yes: bool,
@@ -30,11 +37,15 @@ struct Cli {
 enum Command {
     /// Create a new vault.
     Init(init::InitArgs),
+    /// Add files, standard input or a text note to the raw zone.
+    Capture(capture::CaptureArgs),
 }
 
 /// Global options every command can read.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Globals {
+    /// `--vault` / `FJORD_VAULT`.
+    pub vault: Option<PathBuf>,
     /// Never prompt.
     pub yes: bool,
     /// Print only errors.
@@ -56,11 +67,13 @@ impl std::error::Error for UsageError {}
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let globals = Globals {
+        vault: cli.vault,
         yes: cli.yes,
         quiet: cli.quiet,
     };
     let result = match cli.command {
         Command::Init(args) => init::run(args, globals),
+        Command::Capture(args) => capture::run(args, globals),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

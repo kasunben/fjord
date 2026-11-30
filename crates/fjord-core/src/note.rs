@@ -160,7 +160,7 @@ impl WikiNote {
         scalar("id", fm.id.as_deref());
         scalar("title", fm.title.as_deref());
         scalar("type", fm.note_type.as_deref());
-        scalar("sensitivity", fm.sensitivity.map(sensitivity_str));
+        scalar("sensitivity", fm.sensitivity.map(Sensitivity::as_str));
         if !fm.tags.is_empty() {
             out.push_str(&format!("tags: {}\n", flow_list(&fm.tags)));
         }
@@ -183,15 +183,6 @@ impl WikiNote {
         out.push_str("---\n");
         out.push_str(&self.body);
         out
-    }
-}
-
-fn sensitivity_str(s: Sensitivity) -> &'static str {
-    match s {
-        Sensitivity::Public => "public",
-        Sensitivity::Internal => "internal",
-        Sensitivity::Private => "private",
-        Sensitivity::Secret => "secret",
     }
 }
 
@@ -353,15 +344,10 @@ fn set_known(
                 "type" if is_slug(&text) => fm.note_type = Some(text),
                 "type" => return Err(fail("must be lowercase letters, digits, - or _")),
                 "sensitivity" => {
-                    fm.sensitivity = Some(match text.as_str() {
-                        "public" => Sensitivity::Public,
-                        "internal" => Sensitivity::Internal,
-                        "private" => Sensitivity::Private,
-                        "secret" => Sensitivity::Secret,
-                        _ => {
-                            return Err(fail("must be public, internal, private or secret"));
-                        }
-                    });
+                    fm.sensitivity = Some(
+                        Sensitivity::from_name(&text)
+                            .ok_or_else(|| fail("must be public, internal, private or secret"))?,
+                    );
                 }
                 "created" | "updated" => {
                     let t = Timestamp::parse(&text).map_err(|e| fail(&e.to_string()))?;

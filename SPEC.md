@@ -224,7 +224,7 @@ Secrets (tokens, API keys, the user word list) never go in `fjord.json`. They li
 * **Text extraction:** PDF text, OCR for images, Word/Excel parsing. Extracted text goes to `.fjord/cache/` and is never committed. Indexing, privacy detection and the curator all work on the extracted text; the original is unchanged.
 * **Write-once:** a raw file is never modified after capture. Corrections are new captures.
 * **Size limit:** `raw.max_file_mb` (default 25). Git LFS may be considered later.
-* **File naming:** `<raw>/<client>/<YYYYMMDDTHHMMSSZ>-<device_id>[-<slug>].<ext>`. The slug is omitted when encryption is on (§7.7).
+* **File naming:** `<raw>/<client>/<YYYYMMDDTHHMMSSZ>-<device_id>[-<slug>][-<n>].<ext>`. The slug is omitted when encryption is on (§7.7). Names are claimed with exclusive create, so nothing is ever overwritten; when a name is taken, a counter `-<n>` (from 2) is added.
 * **Sidecar:** each raw file has `<name>.meta.json` holding `id` (ULID), `client`, `device_id`, `captured_at` (RFC 3339), `original_name` (encrypted), `sensitivity`, `tags`. Sidecars are strict JSON: unknown fields are rejected, and only `original_name`, `sensitivity` and `tags` are optional (absent sensitivity means `private`).
 
 ### 6.5 Wiki Note Format

@@ -20,6 +20,37 @@ pub enum Sensitivity {
     Secret,
 }
 
+impl Sensitivity {
+    /// All levels, least sensitive first.
+    pub const ALL: [Sensitivity; 4] = [
+        Sensitivity::Public,
+        Sensitivity::Internal,
+        Sensitivity::Private,
+        Sensitivity::Secret,
+    ];
+
+    /// The level's name as written in files and on the command line.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Sensitivity::Public => "public",
+            Sensitivity::Internal => "internal",
+            Sensitivity::Private => "private",
+            Sensitivity::Secret => "secret",
+        }
+    }
+
+    /// Parse a level name such as `private`.
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.as_str() == name)
+    }
+}
+
+impl core::fmt::Display for Sensitivity {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// The access level granted to a client.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

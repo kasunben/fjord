@@ -4,20 +4,18 @@ use std::{
     fs::{self, OpenOptions},
     io::Write,
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{Context, Result, bail};
 use clap::Args;
 use fjord_core::{
-    id::{DEVICE_ID_LEN, device_id_from_random, ulid_from_parts},
     manifest::{MANIFEST_FILE, ManifestError},
     vault::{INIT_COMMIT_MESSAGE, InitOptions, InitPlan, plan_init},
     zone::Zone,
 };
 use fjord_git::Git;
 
-use crate::{Globals, UsageError, prompt};
+use crate::{Globals, UsageError, ids, prompt};
 
 /// Files that may already be in a folder before `fjord init` runs.
 const TOLERATED_FILES: &[&str] = &[".DS_Store"];
@@ -68,8 +66,8 @@ pub fn run(args: InitArgs, globals: Globals) -> Result<()> {
     let out_dir = answer(args.out_dir, interactive, "Folder for outputs", Zone::Out)?;
 
     let plan = plan_init(InitOptions {
-        vault_id: new_vault_id()?,
-        device_id: new_device_id()?,
+        vault_id: ids::new_ulid(ids::now_ms()?)?,
+        device_id: ids::new_device_id()?,
         device_name: device_name(),
         raw_dir,
         out_dir,
@@ -127,22 +125,6 @@ fn answer(given: Option<String>, interactive: bool, question: &str, zone: Zone) 
         None if interactive => Ok(prompt::ask(question, zone.as_str())?),
         None => Ok(zone.as_str().to_string()),
     }
-}
-
-fn new_vault_id() -> Result<String> {
-    let mut random = [0u8; 10];
-    getrandom::fill(&mut random).map_err(|e| anyhow::anyhow!("no random source: {e}"))?;
-    let unix_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .context("system clock is before 1970")?
-        .as_millis();
-    Ok(ulid_from_parts(unix_ms as u64, random))
-}
-
-fn new_device_id() -> Result<String> {
-    let mut random = [0u8; DEVICE_ID_LEN];
-    getrandom::fill(&mut random).map_err(|e| anyhow::anyhow!("no random source: {e}"))?;
-    Ok(device_id_from_random(random))
 }
 
 /// This machine's name, e.g. `Kasuns-MacBook-Pro`, used as the device name.
