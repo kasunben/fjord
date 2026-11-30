@@ -16,8 +16,7 @@ use fjord_core::{
     time::Timestamp,
     zone::Zone,
 };
-use fjord_git::Git;
-use rusqlite::{Transaction, params};
+use rusqlite::{Transaction, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 
 use crate::{CACHE_DIR, Index, IndexError};
@@ -56,7 +55,7 @@ impl Index {
         manifest: &Manifest,
         rules: &IgnoreRules,
     ) -> Result<SyncReport, IndexError> {
-        let oids = Git::at(&self.root).blob_oids()?;
+        let oids = self.git.blob_oids()?;
         let current: BTreeMap<String, Current> = oids
             .iter()
             .filter_map(|(path, oid)| {
@@ -81,7 +80,10 @@ impl Index {
             source,
         })?;
 
-        let tx = self.conn.transaction()?;
+        // Take the write lock now, so a concurrent sync waits its turn.
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let stored: BTreeMap<String, (String, Option<String>)> = {
             let mut stmt = tx.prepare("SELECT path, blob_oid, meta_oid FROM documents")?;
             stmt.query_map([], |row| Ok((row.get(0)?, (row.get(1)?, row.get(2)?))))?
@@ -167,18 +169,31 @@ fn index_file(
             })?;
         }
     }
-    let title = if sensitivity == Sensitivity::Secret {
-        None
-    } else {
-        extracted.as_ref().map(|e| e.title.clone())
+    // A secret note keeps its id and date only: nothing taken from its text.
+    let open = sensitivity != Sensitivity::Secret;
+    let from_text = extracted.as_ref().filter(|_| open);
+    let title = from_text.map(|e| e.title.clone());
+    let note_type = from_text.and_then(|e| e.note_type.clone());
+    let tags: &[String] = match (&extracted, &sidecar) {
+        _ if !open => &[],
+        (Some(e), _) => &e.tags,
+        (None, Some(s)) => &s.tags,
+        (None, None) => &[],
     };
+    let tags = serde_json::Value::from(tags.to_vec()).to_string();
+    let id = sidecar
+        .as_ref()
+        .map(|s| s.id.clone())
+        .or_else(|| extracted.as_ref().and_then(|e| e.id.clone()));
+    let date = sidecar
+        .as_ref()
+        .map(|s| s.captured_at.clone())
+        .or_else(|| extracted.as_ref().and_then(|e| e.date.clone()));
     tx.execute(
-        "INSERT INTO documents (path, zone, blob_oid, meta_oid, sha256, size, indexed_at,
-                                title, sensitivity, searchable)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
-         ON CONFLICT(path) DO UPDATE SET zone = ?2, blob_oid = ?3, meta_oid = ?4,
-           sha256 = ?5, size = ?6, indexed_at = ?7, title = ?8, sensitivity = ?9,
-           searchable = ?10",
+        "INSERT OR REPLACE INTO documents (path, zone, blob_oid, meta_oid, sha256, size,
+           indexed_at, title, sensitivity, searchable, note_id, tags, note_type, date,
+           date_unix)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
         params![
             path,
             cur.zone.as_str(),
@@ -189,7 +204,12 @@ fn index_file(
             now,
             title,
             sensitivity.as_str(),
-            searchable
+            searchable,
+            id,
+            tags,
+            note_type,
+            date.as_ref().map(|d| d.as_str()),
+            date.as_ref().map(|d| d.unix_seconds())
         ],
     )?;
     Ok(())

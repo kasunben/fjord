@@ -17,10 +17,10 @@ use std::{
 };
 
 use fjord_core::{access::Sensitivity, zone::Zone};
-use fjord_git::GitError;
+use fjord_git::{Git, GitError};
 use rusqlite::{Connection, OptionalExtension, params};
 
-pub use search::{Hit, SearchOptions};
+pub use search::{Filter, Hit, SearchOptions};
 pub use sync::{SyncReport, indexable};
 
 /// Index database path relative to the vault root.
@@ -31,7 +31,7 @@ pub const CACHE_DIR: &str = ".fjord/cache";
 
 /// Version of the database layout. A different stored version means the
 /// index is dropped and rebuilt on open.
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 
 /// Why an index operation failed.
 #[derive(Debug)]
@@ -100,6 +100,14 @@ pub struct Document {
     pub indexed_at: String,
     /// Title, when the file's text could be read.
     pub title: Option<String>,
+    /// The raw sidecar's or page frontmatter's id.
+    pub id: Option<String>,
+    /// Tags from frontmatter and the raw sidecar.
+    pub tags: Vec<String>,
+    /// Page type from frontmatter.
+    pub note_type: Option<String>,
+    /// Capture time of a raw file, or a page's `updated`/`created` time.
+    pub date: Option<String>,
     /// Sensitivity from frontmatter or sidecar (`private` when unlabelled).
     pub sensitivity: Sensitivity,
     /// Whether the text is in keyword search (supported type, not secret).
@@ -111,6 +119,7 @@ pub struct Document {
 pub struct Index {
     conn: Connection,
     root: PathBuf,
+    git: Git,
 }
 
 impl Index {
@@ -128,7 +137,14 @@ impl Index {
         Ok(Self {
             conn,
             root: root.to_path_buf(),
+            git: Git::at(root),
         })
+    }
+
+    /// Ask this `git` (for the same vault) about the files when syncing.
+    pub fn with_git(mut self, git: Git) -> Self {
+        self.git = git;
+        self
     }
 
     /// The indexed document at `path`, if any.
@@ -154,6 +170,17 @@ impl Index {
         Ok(docs)
     }
 
+    /// Paths of the documents with this id, ordered by path.
+    pub fn paths_with_id(&self, id: &str) -> Result<Vec<String>, IndexError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT path FROM documents WHERE note_id = ?1 ORDER BY path")?;
+        let paths = stmt
+            .query_map(params![id], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        Ok(paths)
+    }
+
     /// Paths of other documents with the same plaintext as `path`.
     pub fn duplicates_of(&self, path: &str) -> Result<Vec<String>, IndexError> {
         let mut stmt = self.conn.prepare(
@@ -168,8 +195,8 @@ impl Index {
     }
 }
 
-const DOC_COLUMNS: &str =
-    "path, zone, blob_oid, meta_oid, sha256, size, indexed_at, title, sensitivity, searchable";
+const DOC_COLUMNS: &str = "path, zone, blob_oid, meta_oid, sha256, size, indexed_at, title, \
+     sensitivity, searchable, note_id, tags, note_type, date";
 
 fn migrate(conn: &Connection) -> Result<(), IndexError> {
     conn.execute_batch(
@@ -198,9 +225,15 @@ fn migrate(conn: &Connection) -> Result<(), IndexError> {
                indexed_at TEXT NOT NULL,
                title TEXT,
                sensitivity TEXT NOT NULL,
-               searchable INTEGER NOT NULL
+               searchable INTEGER NOT NULL,
+               note_id TEXT,
+               tags TEXT NOT NULL,
+               note_type TEXT,
+               date TEXT,
+               date_unix INTEGER
              );
              CREATE INDEX documents_sha256 ON documents (sha256);
+             CREATE INDEX documents_note_id ON documents (note_id);
              CREATE VIRTUAL TABLE fts USING fts5(
                path UNINDEXED, title, tags, body,
                tokenize = 'unicode61 remove_diacritics 2'
@@ -236,5 +269,9 @@ fn row_to_document(row: &rusqlite::Row<'_>) -> rusqlite::Result<Document> {
         title: row.get(7)?,
         sensitivity: Sensitivity::from_name(&sensitivity).unwrap_or_default(),
         searchable: row.get(9)?,
+        id: row.get(10)?,
+        tags: serde_json::from_str(&row.get::<_, String>(11)?).unwrap_or_default(),
+        note_type: row.get(12)?,
+        date: row.get(13)?,
     })
 }

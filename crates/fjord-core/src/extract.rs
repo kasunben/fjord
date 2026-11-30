@@ -11,7 +11,13 @@ use alloc::{
 
 use serde_json::Value;
 
-use crate::{access::Sensitivity, capture::split_name, note::WikiNote, sidecar::RawSidecar};
+use crate::{
+    access::Sensitivity,
+    capture::split_name,
+    note::{Frontmatter, WikiNote},
+    sidecar::RawSidecar,
+    time::Timestamp,
+};
 
 /// Longest title taken from a file's first line.
 const MAX_TITLE_CHARS: usize = 80;
@@ -26,7 +32,15 @@ pub struct Extracted {
     /// Tags from frontmatter or the raw sidecar.
     pub tags: Vec<String>,
     /// Sensitivity from frontmatter or the raw sidecar (`private` if none).
+    /// For a raw file with both, the stricter label.
     pub sensitivity: Sensitivity,
+    /// Id from the raw sidecar, else from frontmatter.
+    pub id: Option<String>,
+    /// Page type from frontmatter.
+    pub note_type: Option<String>,
+    /// The note's date: when a raw file was captured, else a page's
+    /// `updated` (or `created`) time.
+    pub date: Option<Timestamp>,
 }
 
 /// The kinds of file this module can read.
@@ -58,12 +72,14 @@ pub fn extract(file_name: &str, bytes: &[u8], sidecar: Option<&RawSidecar>) -> O
     let text = String::from_utf8_lossy(bytes);
     let (stem, _) = split_name(file_name);
 
+    let mut front = Frontmatter::default();
     let (mut title, body, mut tags, mut sensitivity) = match kind {
         Kind::Markdown => match WikiNote::parse(&text) {
             Ok(note) => {
-                let fm = note.frontmatter;
-                let title = fm.title.or_else(|| first_heading(&note.body));
-                (title, note.body, fm.tags, fm.sensitivity)
+                front = note.frontmatter;
+                let title = front.title.take().or_else(|| first_heading(&note.body));
+                let tags = core::mem::take(&mut front.tags);
+                (title, note.body, tags, front.sensitivity)
             }
             // A page with broken frontmatter is still searchable as text.
             Err(_) => (first_heading(&text), text.to_string(), Vec::new(), None),
@@ -89,7 +105,10 @@ pub fn extract(file_name: &str, bytes: &[u8], sidecar: Option<&RawSidecar>) -> O
                 tags.push(tag.clone());
             }
         }
-        sensitivity = sensitivity.or(meta.sensitivity);
+        // Raw content is data: a label inside it can raise the sensitivity
+        // chosen at capture, never lower it.
+        let captured = meta.effective_sensitivity();
+        sensitivity = Some(sensitivity.map_or(captured, |own| own.max(captured)));
     }
     let title = title
         .or_else(|| first_line(&body))
@@ -100,6 +119,12 @@ pub fn extract(file_name: &str, bytes: &[u8], sidecar: Option<&RawSidecar>) -> O
         body,
         tags,
         sensitivity: sensitivity.unwrap_or_default(),
+        id: sidecar.map(|s| s.id.clone()).or(front.id),
+        note_type: front.note_type,
+        date: sidecar
+            .map(|s| s.captured_at.clone())
+            .or(front.updated)
+            .or(front.created),
     })
 }
 
@@ -248,6 +273,42 @@ mod tests {
         let e = extract("20261130T190000Z-k7f3.txt", b"milk\neggs", Some(&meta)).unwrap();
         assert_eq!(e.title, "Shopping List");
         assert_eq!(e.tags, ["errands"]);
+        assert_eq!(e.sensitivity, Sensitivity::Secret);
+    }
+
+    #[test]
+    fn frontmatter_gives_id_type_and_date() {
+        let page = "---\nid: 01JDX6A1B2C3D4E5F6G7H8J9K0\ntype: concept\ncreated: 2026-01-01T00:00:00Z\nupdated: 2026-02-01T00:00:00Z\n---\nx";
+        let e = extract("x.md", page.as_bytes(), None).unwrap();
+        assert_eq!(e.id.as_deref(), Some("01JDX6A1B2C3D4E5F6G7H8J9K0"));
+        assert_eq!(e.note_type.as_deref(), Some("concept"));
+        assert_eq!(e.date.unwrap().as_str(), "2026-02-01T00:00:00Z");
+        let e = extract("x.md", b"no frontmatter", None).unwrap();
+        assert_eq!((e.id, e.note_type, e.date), (None, None, None));
+    }
+
+    #[test]
+    fn raw_content_cannot_lower_its_captured_sensitivity() {
+        let mut meta = RawSidecar {
+            id: "01JDX5Z0000000000000000000".into(),
+            client: "cli".into(),
+            device_id: "k7f3".into(),
+            captured_at: Timestamp::parse("2026-11-30T19:00:00Z").unwrap(),
+            original_name: None,
+            sensitivity: Some(Sensitivity::Secret),
+            tags: vec![],
+        };
+        let page = b"---\nid: 01JDX6A1B2C3D4E5F6G7H8J9K0\nsensitivity: public\n---\nx";
+        let e = extract("a.md", page, Some(&meta)).unwrap();
+        assert_eq!(e.sensitivity, Sensitivity::Secret);
+        assert_eq!(e.id.as_deref(), Some("01JDX5Z0000000000000000000"));
+        assert_eq!(e.date.unwrap().as_str(), "2026-11-30T19:00:00Z");
+
+        // An unlabelled capture is private; content may only be stricter.
+        meta.sensitivity = None;
+        let e = extract("a.md", page, Some(&meta)).unwrap();
+        assert_eq!(e.sensitivity, Sensitivity::Private);
+        let e = extract("a.md", b"---\nsensitivity: secret\n---\n", Some(&meta)).unwrap();
         assert_eq!(e.sensitivity, Sensitivity::Secret);
     }
 }

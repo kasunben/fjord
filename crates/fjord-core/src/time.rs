@@ -57,6 +57,26 @@ impl Timestamp {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// Seconds since 1970-01-01T00:00:00Z, with the offset applied and any
+    /// fraction dropped. Use this to compare times; the text may carry
+    /// different offsets.
+    pub fn unix_seconds(&self) -> i64 {
+        // The text was validated when it was parsed.
+        let b = self.0.as_bytes();
+        let n = |from: usize, to: usize| i64::from(digits(&b[from..to]).unwrap_or(0));
+        let days = days_from_civil(n(0, 4), n(5, 7), n(8, 10));
+        let local = days * 86_400 + n(11, 13) * 3600 + n(14, 16) * 60 + n(17, 19);
+        let len = b.len();
+        let offset = match b.get(len - 6) {
+            Some(sign @ (b'+' | b'-')) => {
+                let seconds = n(len - 5, len - 3) * 3600 + n(len - 2, len) * 60;
+                if *sign == b'+' { seconds } else { -seconds }
+            }
+            _ => 0,
+        };
+        local - offset
+    }
 }
 
 impl fmt::Display for Timestamp {
@@ -90,6 +110,17 @@ fn civil_from_days(days: u64) -> (u64, u64, u64) {
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + u64::from(month <= 2);
     (year, month, day)
+}
+
+/// (year, month, day) to days since 1970-01-01, proleptic Gregorian.
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let yoe = year - era * 400;
+    let mp = (month + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
 }
 
 fn is_leap(year: u32) -> bool {
@@ -197,6 +228,25 @@ mod tests {
             "2024-02-29T00:00:00Z",
         ] {
             assert!(Timestamp::parse(ok).is_ok(), "{ok}");
+        }
+    }
+
+    #[test]
+    fn converts_to_unix_seconds() {
+        for (text, secs) in [
+            ("1970-01-01T00:00:00Z", 0),
+            ("1969-12-31T23:59:59Z", -1),
+            ("2000-02-29T00:00:00Z", 951_782_400),
+            ("2026-11-30T19:00:00Z", 1_796_065_200),
+            ("2026-11-30t19:00:00.999z", 1_796_065_200),
+            ("2026-11-30T20:00:00+01:00", 1_796_065_200),
+            ("2026-11-30T13:30:00-05:30", 1_796_065_200),
+        ] {
+            assert_eq!(
+                Timestamp::parse(text).unwrap().unix_seconds(),
+                secs,
+                "{text}"
+            );
         }
     }
 

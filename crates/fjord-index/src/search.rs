@@ -1,27 +1,84 @@
-//! Keyword search over the FTS5 table (`SPEC.md` §9.3).
+//! Keyword search over the FTS5 table (`SPEC.md` §9.3) and filtered
+//! listing.
 
 use fjord_core::zone::Zone;
-use rusqlite::params_from_iter;
+use rusqlite::{params_from_iter, types::Value};
 
-use crate::{Index, IndexError, zone_from};
+use crate::{DOC_COLUMNS, Document, Index, IndexError, row_to_document, zone_from};
 
 /// Column weights for BM25: path (not searched), title, tags, body.
 const WEIGHTS: &str = "0.0, 10.0, 5.0, 1.0";
 
+/// Which documents to consider. Every condition that is set must hold.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Filter {
+    /// Zones to include; empty means all.
+    pub zones: Vec<Zone>,
+    /// Only files inside this vault-relative folder (no trailing `/`).
+    pub folder: Option<String>,
+    /// Only documents carrying all of these tags.
+    pub tags: Vec<String>,
+    /// Only pages of this type.
+    pub note_type: Option<String>,
+    /// Only documents dated at or after this Unix time. Undated documents
+    /// never match a date condition.
+    pub since: Option<i64>,
+    /// Only documents dated at or before this Unix time.
+    pub until: Option<i64>,
+}
+
+impl Filter {
+    /// SQL conditions on the `documents` table aliased `d`, each starting
+    /// with `AND`, and their arguments in order.
+    fn conditions(&self) -> (String, Vec<Value>) {
+        let mut sql = String::new();
+        let mut args: Vec<Value> = Vec::new();
+        if !self.zones.is_empty() {
+            let marks = vec!["?"; self.zones.len()].join(", ");
+            sql.push_str(&format!(" AND d.zone IN ({marks})"));
+            args.extend(self.zones.iter().map(|z| z.as_str().to_string().into()));
+        }
+        if let Some(folder) = &self.folder {
+            sql.push_str(" AND instr(d.path, ?) = 1");
+            args.push(format!("{folder}/").into());
+        }
+        for tag in &self.tags {
+            sql.push_str(" AND EXISTS (SELECT 1 FROM json_each(d.tags) AS t WHERE t.value = ?)");
+            args.push(tag.clone().into());
+        }
+        if let Some(note_type) = &self.note_type {
+            sql.push_str(" AND d.note_type = ?");
+            args.push(note_type.clone().into());
+        }
+        if let Some(since) = self.since {
+            sql.push_str(" AND d.date_unix >= ?");
+            args.push(since.into());
+        }
+        if let Some(until) = self.until {
+            sql.push_str(" AND d.date_unix <= ?");
+            args.push(until.into());
+        }
+        (sql, args)
+    }
+}
+
 /// Options for [`Index::search`].
 #[derive(Debug, Clone)]
 pub struct SearchOptions {
-    /// Zones to search; empty means all.
-    pub zones: Vec<Zone>,
+    /// Which documents to search.
+    pub filter: Filter,
     /// Most hits to return.
     pub limit: usize,
+    /// Hits to skip, for later pages.
+    pub offset: usize,
 }
 
 impl Default for SearchOptions {
     fn default() -> Self {
         Self {
-            zones: Vec::new(),
+            filter: Filter::default(),
             limit: 20,
+            offset: 0,
         }
     }
 }
@@ -65,24 +122,19 @@ impl Index {
         let Some(query) = fts_query(text) else {
             return Ok(Vec::new());
         };
-        let zones: Vec<&str> = options.zones.iter().map(|z| z.as_str()).collect();
-        let zone_filter = if zones.is_empty() {
-            String::new()
-        } else {
-            let marks = vec!["?"; zones.len()].join(", ");
-            format!("AND d.zone IN ({marks})")
-        };
+        let (conditions, filter_args) = options.filter.conditions();
         let sql = format!(
             "SELECT f.path, d.zone, COALESCE(d.title, f.path),
                     snippet(fts, -1, '[', ']', '…', 12), bm25(fts, {WEIGHTS}) AS rank
              FROM fts f JOIN documents d ON d.path = f.path
-             WHERE fts MATCH ? AND d.searchable = 1 {zone_filter}
+             WHERE fts MATCH ? AND d.searchable = 1{conditions}
              ORDER BY rank, f.path
-             LIMIT ?"
+             LIMIT ? OFFSET ?"
         );
-        let mut args: Vec<rusqlite::types::Value> = vec![query.into()];
-        args.extend(zones.iter().map(|z| (*z).to_string().into()));
-        args.push(i64::try_from(options.limit).unwrap_or(i64::MAX).into());
+        let mut args: Vec<Value> = vec![query.into()];
+        args.extend(filter_args);
+        args.push(sql_count(options.limit));
+        args.push(sql_count(options.offset));
 
         let mut stmt = self.conn.prepare(&sql)?;
         let hits = stmt
@@ -99,6 +151,32 @@ impl Index {
             .collect::<Result<_, _>>()?;
         Ok(hits)
     }
+
+    /// The documents matching `filter`, ordered by path, skipping `offset`
+    /// and returning at most `limit`.
+    pub fn list(
+        &self,
+        filter: &Filter,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<Document>, IndexError> {
+        let (conditions, mut args) = filter.conditions();
+        let sql = format!(
+            "SELECT {DOC_COLUMNS} FROM documents d WHERE 1 = 1{conditions}
+             ORDER BY d.path LIMIT ? OFFSET ?"
+        );
+        args.push(sql_count(limit));
+        args.push(sql_count(offset));
+        let mut stmt = self.conn.prepare(&sql)?;
+        let documents = stmt
+            .query_map(params_from_iter(args), row_to_document)?
+            .collect::<Result<_, _>>()?;
+        Ok(documents)
+    }
+}
+
+fn sql_count(n: usize) -> Value {
+    i64::try_from(n).unwrap_or(i64::MAX).into()
 }
 
 #[cfg(test)]

@@ -5,8 +5,8 @@ mod common;
 use std::fs;
 
 use common::Vault;
-use fjord_core::{access::Sensitivity, zone::Zone};
-use fjord_index::{CACHE_DIR, Hit, Index, SearchOptions};
+use fjord_core::{access::Sensitivity, time::Timestamp, zone::Zone};
+use fjord_index::{CACHE_DIR, Filter, Hit, Index, SearchOptions};
 
 /// The common vault plus pages about fjords in every zone.
 fn fjord_vault() -> (Vault, Index) {
@@ -123,7 +123,10 @@ fn json_keys_and_values_are_searchable() {
 fn zone_filter_and_limit() {
     let (_v, index) = fjord_vault();
     let wiki_only = SearchOptions {
-        zones: vec![Zone::Wiki],
+        filter: Filter {
+            zones: vec![Zone::Wiki],
+            ..Filter::default()
+        },
         ..SearchOptions::default()
     };
     let hits = index.search("fjord", &wiki_only).unwrap();
@@ -250,4 +253,164 @@ fn edits_and_deletes_update_search_and_cache() {
         .count();
     let cached = fs::read_dir(v.root().join(CACHE_DIR)).unwrap().count();
     assert_eq!(cached, searchable);
+}
+
+fn when(text: &str) -> i64 {
+    Timestamp::parse(text).unwrap().unix_seconds()
+}
+
+fn filtered(index: &Index, filter: Filter) -> Vec<String> {
+    let options = SearchOptions {
+        filter,
+        ..SearchOptions::default()
+    };
+    let mut found: Vec<String> = index
+        .search("fjord", &options)
+        .unwrap()
+        .into_iter()
+        .map(|h| h.path)
+        .collect();
+    found.sort();
+    found
+}
+
+#[test]
+fn filters_by_tag_type_folder_and_date() {
+    let (v, mut index) = fjord_vault();
+    v.write(
+        "wiki/concepts/glacier.md",
+        "---\ntype: concept\ntags: [geography, ice]\nupdated: 2027-03-01T12:00:00+02:00\n---\nEvery fjord had one.\n",
+    );
+    v.sync(&mut index);
+
+    let tags = |tags: &[&str]| Filter {
+        tags: tags.iter().map(|t| t.to_string()).collect(),
+        ..Filter::default()
+    };
+    assert_eq!(
+        filtered(&index, tags(&["geography"])),
+        ["wiki/concepts/fjords.md", "wiki/concepts/glacier.md"]
+    );
+    assert_eq!(
+        filtered(&index, tags(&["geography", "ice"])),
+        ["wiki/concepts/glacier.md"]
+    );
+    // Sidecar tags count, and a tag matches whole, not as a prefix.
+    assert_eq!(filtered(&index, tags(&["clips"])), ["stdin/cli/clip.txt"]);
+    assert!(filtered(&index, tags(&["geo"])).is_empty());
+
+    let concept = Filter {
+        note_type: Some("concept".into()),
+        ..Filter::default()
+    };
+    assert_eq!(filtered(&index, concept), ["wiki/concepts/glacier.md"]);
+
+    let folder = Filter {
+        folder: Some("wiki/concepts".into()),
+        ..Filter::default()
+    };
+    assert_eq!(filtered(&index, folder).len(), 2);
+
+    // The offset is applied: 12:00+02:00 is 10:00 UTC.
+    let since = |text: &str| Filter {
+        since: Some(when(text)),
+        ..Filter::default()
+    };
+    assert_eq!(
+        filtered(&index, since("2027-03-01T10:00:00Z")),
+        ["wiki/concepts/glacier.md"]
+    );
+    assert!(filtered(&index, since("2027-03-01T10:00:01Z")).is_empty());
+    // Undated documents never match a date condition.
+    let until = Filter {
+        until: Some(when("2026-12-31T00:00:00Z")),
+        ..Filter::default()
+    };
+    assert_eq!(filtered(&index, until), ["stdin/cli/clip.txt"]);
+}
+
+#[test]
+fn pages_through_hits_and_lists() {
+    let (_v, index) = fjord_vault();
+    let all = index.search("fjord", &SearchOptions::default()).unwrap();
+    let second = SearchOptions {
+        limit: 2,
+        offset: 2,
+        ..SearchOptions::default()
+    };
+    assert_eq!(index.search("fjord", &second).unwrap(), all[2..4]);
+
+    let everything = index.list(&Filter::default(), 100, 0).unwrap();
+    let paged = index.list(&Filter::default(), 3, 2).unwrap();
+    assert_eq!(paged, everything[2..5]);
+    let pdf = everything
+        .iter()
+        .find(|d| d.path == "out/brochure.pdf")
+        .expect("unsearchable files are still listed");
+    assert!(!pdf.searchable);
+}
+
+#[test]
+fn documents_are_found_by_id() {
+    let (_v, index) = fjord_vault();
+    assert_eq!(
+        index.paths_with_id("01JDX5Z0000000000000000000").unwrap(),
+        ["stdin/cli/clip.txt"]
+    );
+    let doc = index.document("stdin/cli/clip.txt").unwrap().unwrap();
+    assert_eq!(doc.tags, ["clips"]);
+    assert_eq!(doc.date.as_deref(), Some("2026-11-30T19:00:00Z"));
+}
+
+#[test]
+fn secret_rows_keep_no_text_metadata() {
+    let (v, mut index) = fjord_vault();
+    v.write(
+        "wiki/bank.md",
+        "---\nid: 01JDX6A1B2C3D4E5F6G7H8J9K0\ntype: account\nsensitivity: secret\ntags: [iban]\n---\nfjord\n",
+    );
+    v.sync(&mut index);
+    let doc = index.document("wiki/bank.md").unwrap().unwrap();
+    assert_eq!((doc.title, doc.note_type), (None, None));
+    assert!(doc.tags.is_empty());
+    assert_eq!(doc.id.as_deref(), Some("01JDX6A1B2C3D4E5F6G7H8J9K0"));
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinks_are_never_followed() {
+    use std::os::unix::fs::symlink;
+
+    let (v, mut index) = fjord_vault();
+    let outside = tempfile::tempdir().unwrap();
+    fs::write(outside.path().join("creds.md"), "hunter2 fjord").unwrap();
+    // An untracked link, a tracked link and a linked folder.
+    symlink(
+        outside.path().join("creds.md"),
+        v.root().join("wiki/untracked.md"),
+    )
+    .unwrap();
+    symlink(
+        outside.path().join("creds.md"),
+        v.root().join("wiki/tracked.md"),
+    )
+    .unwrap();
+    v.git.add(["wiki/tracked.md"]).unwrap();
+    symlink(outside.path(), v.root().join("out/linked")).unwrap();
+    v.sync(&mut index);
+
+    assert!(
+        index
+            .search("hunter2", &SearchOptions::default())
+            .unwrap()
+            .is_empty()
+    );
+    for path in [
+        "wiki/untracked.md",
+        "wiki/tracked.md",
+        "out/linked/creds.md",
+        "out/linked",
+    ] {
+        assert!(index.document(path).unwrap().is_none(), "{path}");
+    }
 }

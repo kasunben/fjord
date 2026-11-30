@@ -439,6 +439,7 @@ dependencies = [
  "fjord-core",
  "fjord-git",
  "rusqlite",
+ "serde_json",
  "sha2",
  "tempfile",
 ]

@@ -7,6 +7,7 @@
 pub mod capture;
 pub mod ids;
 mod lock;
+pub mod paths;
 pub mod status;
 pub mod vault;
 
@@ -83,6 +84,9 @@ pub const FALLBACK_NAME: &str = "Fjord";
 
 /// Email used for a commit when the user has no Git identity configured.
 pub const FALLBACK_EMAIL: &str = "fjord@localhost";
+
+/// Treat path arguments as file names, never as patterns.
+const LITERAL: &str = "--literal-pathspecs";
 
 /// Environment variables that could redirect Git away from the vault.
 const REDIRECTING_ENV: &[&str] = &[
@@ -203,15 +207,18 @@ impl Git {
         self.run("init", ["--quiet", flag.as_str()]).map(drop)
     }
 
-    /// Stage the given paths, relative to the working tree.
+    /// Stage the given paths, relative to the working tree. Paths are taken
+    /// literally: `*`, `?` and `[` match only themselves.
     pub fn add<I, S>(&self, paths: I) -> Result<(), GitError>
     where
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
     {
-        let mut args: Vec<std::ffi::OsString> = vec!["--".into()];
-        args.extend(paths.into_iter().map(|p| p.as_ref().to_os_string()));
-        self.run("add", args).map(drop)
+        let mut command = self.command();
+        command.args([LITERAL, "add", "--"]);
+        command.args(paths.into_iter().map(|p| p.as_ref().to_os_string()));
+        let output = command.output().map_err(GitError::NotInstalled)?;
+        check("add", output).map(drop)
     }
 
     /// Whether Git has a user name and email to author commits with.
@@ -229,7 +236,7 @@ impl Git {
         self.add(&paths)?;
         let mut command = self.commit_command();
         command
-            .args(["commit", "--quiet", "-m", message, "--"])
+            .args([LITERAL, "commit", "--quiet", "-m", message, "--"])
             .args(&paths);
         let output = command.output().map_err(GitError::NotInstalled)?;
         check("commit", output).map(drop)
@@ -237,9 +244,11 @@ impl Git {
 
     /// Unstage `paths` (used to roll back a failed operation).
     pub fn unstage<S: AsRef<str>>(&self, paths: &[S]) -> Result<(), GitError> {
-        let mut args = vec!["--quiet", "--"];
-        args.extend(paths.iter().map(AsRef::as_ref));
-        self.run("reset", args).map(drop)
+        let mut command = self.command();
+        command.args([LITERAL, "reset", "--quiet", "--"]);
+        command.args(paths.iter().map(AsRef::as_ref));
+        let output = command.output().map_err(GitError::NotInstalled)?;
+        check("reset", output).map(drop)
     }
 
     /// The current commit id, abbreviated.
@@ -330,10 +339,76 @@ impl Git {
             .collect())
     }
 
-    /// The blob OID of every file in the working tree, keyed by path:
+    /// Whether Git knows `path` as a tracked or untracked (not ignored)
+    /// file, spelled exactly like that.
+    pub fn lists(&self, path: &str) -> Result<bool, GitError> {
+        let out = self.run(
+            "ls-files",
+            [
+                "-z",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+                "--",
+                &format!(":(literal){path}"),
+            ],
+        )?;
+        Ok(out.split('\0').any(|listed| listed == path))
+    }
+
+    /// Whether Git's ignore rules exclude the untracked file `path`.
+    pub fn is_ignored(&self, path: &str) -> Result<bool, GitError> {
+        let output = self
+            .command()
+            .args(["check-ignore", "--quiet", "--", path])
+            .output()
+            .map_err(GitError::NotInstalled)?;
+        // Exit 1 means "not ignored"; anything else above it is a failure.
+        match output.status.code() {
+            Some(1) => Ok(false),
+            _ => check("check-ignore", output).map(|_| true),
+        }
+    }
+
+    /// Whether `path` has no uncommitted change.
+    pub fn is_clean(&self, path: &str) -> Result<bool, GitError> {
+        let out = self.run(
+            "status",
+            [
+                "--porcelain=v1",
+                "--untracked-files=all",
+                "--",
+                &format!(":(literal){path}"),
+            ],
+        )?;
+        Ok(out.is_empty())
+    }
+
+    /// The blob OID `bytes` would have as the file at `path`, with Git's
+    /// filters for that path applied.
+    pub fn blob_oid_of(&self, path: &str, bytes: &[u8]) -> Result<String, GitError> {
+        use std::io::Write as _;
+        let mut child = self
+            .command()
+            .args(["hash-object", "--stdin"])
+            .arg(format!("--path={path}"))
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .map_err(GitError::NotInstalled)?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin.write_all(bytes).map_err(GitError::Io)?;
+        }
+        let output = child.wait_with_output().map_err(GitError::Io)?;
+        Ok(check("hash-object", output)?.trim().to_string())
+    }
+
+    /// The blob OID of every regular file in the working tree, keyed by path:
     /// the index's OID for clean tracked files, and a freshly computed one
     /// (with Git's filters applied) for modified and untracked files.
-    /// Ignored files and files deleted from the working tree are left out.
+    /// Ignored files, symlinks (and anything reached through one) and files
+    /// deleted from the working tree are left out.
     pub fn blob_oids(&self) -> Result<std::collections::BTreeMap<String, String>, GitError> {
         let mut oids = std::collections::BTreeMap::new();
         let staged = self.run("ls-files", ["--stage", "-z"])?;
@@ -357,13 +432,13 @@ impl Git {
             }
         }
         // Only regular files that exist can be hashed.
-        dirty.retain(|p| !p.contains('\n') && self.dir.join(p).is_file());
+        dirty.retain(|p| paths::is_plain_file(&self.dir, p));
         if !dirty.is_empty() {
             for (path, oid) in dirty.iter().zip(self.hash_objects(&dirty)?) {
                 oids.insert(path.clone(), oid);
             }
         }
-        oids.retain(|path, _| self.dir.join(path).is_file());
+        oids.retain(|path, _| paths::is_plain_file(&self.dir, path));
         Ok(oids)
     }
 
