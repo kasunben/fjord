@@ -58,6 +58,7 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo check --target wasm32-unknown-unknown -p fjord-core
+cargo test --target wasm32-unknown-unknown -p fjord-core
 ./scripts/check-skills-sync.sh
 ```
 

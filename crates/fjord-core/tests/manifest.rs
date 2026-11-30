@@ -1,3 +1,4 @@
+#![cfg(not(target_arch = "wasm32"))]
 //! Fixture tests for `fjord.json`: the Rust parser and the published JSON
 //! Schema (`schemas/fjord-v1.json`) must agree.
 //!

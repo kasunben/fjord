@@ -13,6 +13,9 @@ extern crate alloc;
 pub mod access;
 pub mod id;
 pub mod manifest;
+pub mod note;
+pub mod sidecar;
+pub mod time;
 pub mod vault;
 pub mod zone;
 

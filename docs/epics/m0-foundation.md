@@ -19,7 +19,7 @@
 * **Deliverables:** `fjord init [path] [--raw-dir] [--out-dir]` (interactive, with flags for every answer) creating the layout, `fjord.json`, `.gitignore`, `.fjordignore`, a `device_id`, and the first commit.
 * **Done when:** `fjord init --raw-dir stdin --out-dir stdout` produces a vault using those folders.
 
-#### 0.4 — Note format
+#### ✅ 0.4 — Note format
 * **Spec:** §6.4, §6.5
 * **Deliverables:** wiki frontmatter parse/serialise and raw `.meta.json` sidecar in `fjord-core`, with ULID ids.
 * **Done when:** round-trip tests pass natively and on `wasm32`.

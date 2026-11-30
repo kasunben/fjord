@@ -13,6 +13,7 @@ Run verification sequentially and keep output token-efficient:
    - Lints: `cargo clippy --workspace --all-targets -- -D warnings`
    - Tests: `cargo test --workspace`
    - WASM Purity: `cargo check --target wasm32-unknown-unknown -p fjord-core`
+   - WASM Tests: `cargo test --target wasm32-unknown-unknown -p fjord-core` (needs `wasm-bindgen-test-runner` matching `Cargo.lock`; see `CONTRIBUTING.md`)
    - Skills Parity: `./scripts/check-skills-sync.sh`
 3. **Token-Saving Output Rule:**
    - Do **not** paste raw compiler or test walls into chat when checks pass.

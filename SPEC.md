@@ -225,7 +225,7 @@ Secrets (tokens, API keys, the user word list) never go in `fjord.json`. They li
 * **Write-once:** a raw file is never modified after capture. Corrections are new captures.
 * **Size limit:** `raw.max_file_mb` (default 25). Git LFS may be considered later.
 * **File naming:** `<raw>/<client>/<YYYYMMDDTHHMMSSZ>-<device_id>[-<slug>].<ext>`. The slug is omitted when encryption is on (§7.7).
-* **Sidecar:** each raw file has `<name>.meta.json` holding `id` (ULID), `client`, `device_id`, `captured_at`, `original_name` (encrypted), `sensitivity`, `tags`.
+* **Sidecar:** each raw file has `<name>.meta.json` holding `id` (ULID), `client`, `device_id`, `captured_at` (RFC 3339), `original_name` (encrypted), `sensitivity`, `tags`. Sidecars are strict JSON: unknown fields are rejected, and only `original_name`, `sensitivity` and `tags` are optional (absent sensitivity means `private`).
 
 ### 6.5 Wiki Note Format
 Wiki pages are Markdown with YAML frontmatter:
@@ -243,6 +243,13 @@ updated: 2026-11-30T19:00:00Z
 locked: false                     # true keeps the curator out
 ---
 ```
+
+**Reading and writing frontmatter:**
+* Every field is optional when reading, because people write pages too; the curator fills the gaps. A page without a leading `---` line has no frontmatter.
+* Fjord reads a YAML subset: plain, single- and double-quoted scalars, flow lists (`[a, b]`), block lists (`- a`), booleans, `~`/`null`, and ` # comments`. Fjord's keys must use that subset; a map or block text under one of them is an error that names the line.
+* Keys Fjord does not know (e.g. `aliases`), comment lines and blank lines are kept verbatim and in order, after Fjord's keys.
+* Fjord writes its keys in the order above, quotes values only when YAML would misread them (e.g. `"yes"`, `"42"`, `"a: b"`), writes lists as flow lists, and omits empty lists, absent fields and `locked: false`. Frontmatter lines are written with `\n`; the body is kept byte for byte.
+* Tags are non-empty, contain no whitespace and do not start with `#`. Timestamps are RFC 3339; Fjord writes whole seconds in UTC.
 
 ### 6.6 Generated Index Pages
 `<wiki>/index.md` and one `index.md` per wiki folder are **generated** from frontmatter, not written by the AI. The curator finds context through search.

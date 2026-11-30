@@ -1,0 +1,5 @@
+# Run wasm32 tests with wasm-bindgen-test-runner (Node.js), e.g.:
+#   cargo test --target wasm32-unknown-unknown -p fjord-core --test notes
+# The runner's version must match the `wasm-bindgen` version in Cargo.lock.
+[target.wasm32-unknown-unknown]
+runner = "wasm-bindgen-test-runner"

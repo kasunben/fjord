@@ -40,6 +40,7 @@ When triggered on `main` or an eligible `develop -> main` PR, the pipeline execu
 3. **WASM Purity Gate (`wasm32`):**
    ```bash
    cargo check --target wasm32-unknown-unknown -p fjord-core
+   cargo test --target wasm32-unknown-unknown -p fjord-core
    ```
 4. **Workspace Test Suite (`test`):**
    ```bash
@@ -102,6 +103,8 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo check --target wasm32-unknown-unknown -p fjord-core
+      - run: cargo install wasm-bindgen-cli --version 0.2.129 --locked
+      - run: cargo test --target wasm32-unknown-unknown -p fjord-core
       - run: cargo test --workspace
       - run: ./scripts/check-skills-sync.sh
 ```

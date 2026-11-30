@@ -23,6 +23,12 @@ Read [`AGENTS.md`](AGENTS.md), [`SPEC.md`](SPEC.md), [`docs/development-workflow
   rustup target add wasm32-unknown-unknown
   ```
 
+* **WebAssembly test runner:** `wasm-bindgen-test-runner`, matching the `wasm-bindgen` version in `Cargo.lock` (currently 0.2.129). `.cargo/config.toml` uses it to run `fjord-core` tests on `wasm32` under Node.js:
+
+  ```bash
+  cargo install wasm-bindgen-cli --version 0.2.129 --locked
+  ```
+
 * **Optional External Tools (for specific features/tests):**
   * `rclone` (for testing the `fjord-backup` rclone provider)
   * `gh` CLI (for creating draft PRs and release promotions)
@@ -148,6 +154,7 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo check --target wasm32-unknown-unknown -p fjord-core
+cargo test --target wasm32-unknown-unknown -p fjord-core
 ./scripts/check-skills-sync.sh
 ```
 
