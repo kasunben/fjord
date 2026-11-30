@@ -72,8 +72,8 @@ fjord/
 │   ├── fjord-backup/           # Backup provider traits (Proton Drive CLI, Google Drive API, macOS iCloud, Local/S3)
 │   ├── fjord-cli/              # `fjord` binary (clap): init, clone, serve, digest, backup, status, doctor
 │   └── fjord-wasm/             # `wasm-bindgen` bindings exposing `fjord-core` to Web/Mobile/Desktop apps
-└── docs/
-    └── SPEC.md                 # This document
+├── docs/                       # Development workflow and CI policy
+└── SPEC.md                     # This document
 ```
 
 ### Key Crate Dependencies

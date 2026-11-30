@@ -2,7 +2,7 @@
 
 Thank you for contributing to **Fjord**. This guide explains how changes enter `develop` and how releases are promoted into `main` across human contributors and AI coding agents (Claude Code, Codex, Antigravity, OpenCode, and Open WebUI).
 
-Read [`AGENTS.md`](AGENTS.md), [`docs/SPEC.md`](docs/SPEC.md), [`docs/development-workflow.md`](docs/development-workflow.md), and [`docs/ci.md`](docs/ci.md) before starting work.
+Read [`AGENTS.md`](AGENTS.md), [`SPEC.md`](SPEC.md), [`docs/development-workflow.md`](docs/development-workflow.md), and [`docs/ci.md`](docs/ci.md) before starting work.
 
 ## Contents
 
@@ -162,7 +162,7 @@ cargo check --target wasm32-unknown-unknown -p fjord-core
 
 * **One Logical Change per PR:** Keep diffs focused on a single task or workstream leg.
 * **Draft First:** Agent-created PRs always open as **drafts** (`gh pr create --draft --base develop`) until human review is ready.
-* **Spec & Skill Parity:** Update `docs/SPEC.md` and roadmap/epic docs in the same PR when behavior changes, and keep `.agents/skills/` and `.claude/skills/` byte-identical (`./scripts/check-skills-sync.sh`).
+* **Spec & Skill Parity:** Update `SPEC.md` and roadmap/epic docs in the same PR when behavior changes, and keep `.agents/skills/` and `.claude/skills/` byte-identical (`./scripts/check-skills-sync.sh`).
 
 ## Proposals, RFCs & ADRs
 

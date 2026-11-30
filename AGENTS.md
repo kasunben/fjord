@@ -2,7 +2,7 @@
 
 This file defines mandatory operating rules, architectural invariants, Git/commit conventions, and token-efficiency guardrails for AI coding agents (**Claude Code, Codex, Antigravity, OpenCode, and Open WebUI**) working in **Fjord**.
 
-* **Architecture & Schemas:** [`docs/SPEC.md`](docs/SPEC.md)
+* **Architecture & Schemas:** [`SPEC.md`](SPEC.md)
 * **Development Lifecycle:** [`docs/development-workflow.md`](docs/development-workflow.md)
 * **Branching, Commits & PR Policy:** [`CONTRIBUTING.md`](CONTRIBUTING.md)
 * **CI Trigger & Release Gate Rules:** [`docs/ci.md`](docs/ci.md)
@@ -59,7 +59,7 @@ Per [`docs/ci.md`](docs/ci.md), GitHub Actions CI runs **only** on `main` commit
 ## 3. Token-Efficiency & Execution Rules
 
 1. **Require Explicit Task Target:** Never guess or auto-pick the next roadmap item. Start work only when given an explicit task ID (e.g., `1.2`) or workstream leg.
-2. **Minimal Context Loading:** Read only the assigned task block in `docs/epics/`, the cited sections of `docs/SPEC.md`, and the 2–5 source files directly relevant to the change. Prefer targeted `rg` symbol lookups over full-file dumps.
+2. **Minimal Context Loading:** Read only the assigned task block in `docs/epics/`, the cited sections of `SPEC.md`, and the 2–5 source files directly relevant to the change. Prefer targeted `rg` symbol lookups over full-file dumps.
 3. **Transient Task Tracking (`CURRENT_TASK.md`):** Create `CURRENT_TASK.md` (`<= 100` lines, gitignored) during `/fj-task-start` and delete it (`rm -f CURRENT_TASK.md`) during `/fj-update-task-docs` before opening a PR.
 4. **Compact Outputs:** Keep implementation plans to 3–5 bullets and verification results to a compact Markdown Pass/Fail table. Only include raw compiler/test output when diagnosing a failure.
 5. **Mirrored Agent Skills Parity:**

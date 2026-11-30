@@ -19,7 +19,7 @@ Run this skill only when explicitly requested by the developer after `/fj-verify
      * **Title:** `<type>(<scope>): <concise imperative summary>` (Conventional Commits v1.0.0, `<= 72` chars, lowercase, no trailing period).
      * **Body:** Include:
        * Epic task ID(s) / Workstream leg reference (e.g., `Implements 1.2` or `Workstream 0001 Leg 1`).
-       * Cited `docs/SPEC.md` sections updated or implemented.
+       * Cited `SPEC.md` sections updated or implemented.
        * Summary of changes (`why` + key crates touched).
        * Local verification checklist results (`fmt`, `clippy`, `workspace test`, `wasm32`, `skills-sync`, and `security-check` if run).
 

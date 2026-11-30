@@ -21,7 +21,6 @@ Fjord stores your personal knowledge base as plain, human-readable files in a lo
 .
 ├── crates/                 # Rust workspace crates (core, cli, mcp, wasm)
 ├── docs/
-│   ├── SPEC.md             # System architecture, data model, and privacy invariants
 │   ├── ROADMAP.md          # Epics and milestone delivery plan
 │   ├── development-workflow.md  # Trunk model, branching, and inner-loop checks
 │   └── ci.md               # Streamlined CI triggers and release gates
@@ -31,7 +30,8 @@ Fjord stores your personal knowledge base as plain, human-readable files in a lo
 ├── .claude/skills/         # Mirrored agent workflow skills
 ├── AGENTS.md               # Agent execution rules and security invariants
 ├── CLAUDE.md               # Claude Code repository entry instructions
-└── CONTRIBUTING.md         # Branch naming, Conventional Commits v1.0.0, and PR rules
+├── CONTRIBUTING.md         # Branch naming, Conventional Commits v1.0.0, and PR rules
+└── SPEC.md                 # System architecture, data model, and privacy invariants
 ```
 
 ---
@@ -62,7 +62,7 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md) for commit/branch conventions and [`doc
 
 ## Documentation
 
-- **Architecture & Specification:** [`docs/SPEC.md`](docs/SPEC.md)
+- **Architecture & Specification:** [`SPEC.md`](SPEC.md)
 - **Development Workflow:** [`docs/development-workflow.md`](docs/development-workflow.md)
 - **CI & Release Policy:** [`docs/ci.md`](docs/ci.md)
 - **Contribution Guide:** [`CONTRIBUTING.md`](CONTRIBUTING.md)

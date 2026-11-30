@@ -2,7 +2,7 @@
 
 This document defines how human developers and AI coding agents (**Claude Code, Codex, Antigravity, OpenCode, and Open WebUI**) execute tasks, maintain token efficiency, verify changes, and promote releases in **Fjord**.
 
-* **Architecture & Schemas:** [`docs/SPEC.md`](SPEC.md)
+* **Architecture & Schemas:** [`SPEC.md`](../SPEC.md)
 * **Branching, Commits & PR Conventions:** [`CONTRIBUTING.md`](../CONTRIBUTING.md)
 * **CI Pipeline & Release Trigger Rules:** [`docs/ci.md`](ci.md)
 * **Agent Rules & Invariants:** [`AGENTS.md`](../AGENTS.md)
@@ -39,7 +39,7 @@ Every implementation task follows five token-lean phases:
 ### Phase 1: Task Start (`/fj-task-start`)
 1. Confirm an explicit task ID (e.g., `1.2`) or workstream leg (e.g., `workstream 0001 leg 1`)—never guess the next task.
 2. Sync `develop` (`git switch develop && git pull`) and verify a clean working tree.
-3. Read only the assigned task block in `docs/epics/<file>.md` (or `docs/workstreams/<file>.md`) and the specific sections of `docs/SPEC.md` cited by that task.
+3. Read only the assigned task block in `docs/epics/<file>.md` (or `docs/workstreams/<file>.md`) and the specific sections of `SPEC.md` cited by that task.
 4. Create `CURRENT_TASK.md` (`<= 100` lines, gitignored) capturing `Target`, `Branch`, `Spec sections`, `Goal`, `Deliverables`, and `Checklist`.
 5. Branch from `develop` using `<type>/<short-kebab-slug>` (`feat/*`, `fix/*`, `docs/*`, `chore/*`, `refactor/*`, `test/*`, `ci/*`).
 6. Output a concise 3–5 bullet implementation plan before editing files.
@@ -66,7 +66,7 @@ cargo check --target wasm32-unknown-unknown -p fjord-core
 
 ### Phase 4: Documentation & State Closeout (`/fj-update-task-docs`)
 In the same PR, once checks pass:
-1. Update `docs/SPEC.md` if any configuration schema, CLI flag, MCP tool, or security behavior changed.
+1. Update `SPEC.md` if any configuration schema, CLI flag, MCP tool, or security behavior changed.
 2. Mark the completed task row `✅` in `docs/ROADMAP.md` and update the heading (`#### ✅ <id> — ...`) in `docs/epics/<file>.md`.
 3. Keep `.agents/skills/` and `.claude/skills/` byte-identical (`./scripts/check-skills-sync.sh`).
 4. Delete `CURRENT_TASK.md` (`rm -f CURRENT_TASK.md`) so transient task state is never committed.
