@@ -1,0 +1,30 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/fjord-core",
+    "crates/fjord-git",
+    "crates/fjord-index",
+    "crates/fjord-mcp",
+    "crates/fjord-curator",
+    "crates/fjord-backup",
+    "crates/fjord-cli",
+    "crates/fjord-wasm",
+]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MPL-2.0"
+repository = "https://github.com/kasunben/fjord"
+publish = false
+
+[workspace.dependencies]
+fjord-core = { path = "crates/fjord-core" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }

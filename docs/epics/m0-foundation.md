@@ -4,7 +4,7 @@
 **Platforms:** macOS and Linux.
 **Out of scope:** encryption, remotes, indexing, MCP.
 
-#### 0.1 — Cargo workspace and crate skeletons
+#### ✅ 0.1 — Cargo workspace and crate skeletons
 * **Spec:** §2, §5
 * **Deliverables:** workspace `Cargo.toml` and committed `Cargo.lock`; empty crates `fjord-core`, `fjord-git`, `fjord-index`, `fjord-mcp`, `fjord-curator`, `fjord-backup`, `fjord-cli`, `fjord-wasm`.
 * **Done when:** `cargo build --workspace` and `cargo check --target wasm32-unknown-unknown -p fjord-core` pass.

@@ -28,7 +28,7 @@ Milestones, task IDs and status for building Fjord as specified in [`SPEC.md`](.
 
 | ID | Task | Status |
 | :--- | :--- | :--- |
-| 0.1 | Cargo workspace and crate skeletons | |
+| 0.1 | Cargo workspace and crate skeletons | ✅ |
 | 0.2 | `fjord.json` model, parser and `schemas/fjord-v1.json` | |
 | 0.3 | `fjord init` with configurable zone folders | |
 | 0.4 | Note format: wiki frontmatter and raw sidecar | |

@@ -1,0 +1,15 @@
+[package]
+name = "fjord-index"
+description = "Local Fjord index: full-text, vector and link-graph search."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+fjord-core.workspace = true

@@ -1,0 +1,12 @@
+[package]
+name = "fjord-core"
+description = "Pure, WASM-safe core of Fjord: schemas, crypto envelopes, keys, access policy, merge logic and detectors."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

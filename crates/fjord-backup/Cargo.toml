@@ -1,0 +1,15 @@
+[package]
+name = "fjord-backup"
+description = "Fjord backups: folder and rclone providers, restore and verify."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+fjord-core.workspace = true
