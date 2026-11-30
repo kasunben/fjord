@@ -248,6 +248,14 @@ Start the MCP server. `--stdio` runs with the `owner` preset. `--http` listens o
 | `--http [<addr>]` | Serve Streamable HTTP on a loopback address |
 | `--expose` | Required to listen on a non-loopback address (M5) |
 
+* Over stdio, standard output carries only MCP messages; errors before the server starts (e.g. not inside a vault) go to standard error with exit code 1. The server exits when the client closes its input.
+* The client's preset comes only from the transport: stdio is always `owner`. Tools never accept a preset or scope from the client.
+* Tool failures are results with `isError: true` and `{"error": {"code", "message"}}`, where `code` is one of `not_found`, `conflict`, `too_large`, `rate_limited`, `invalid_argument` or `internal`. A tool the preset may not call reports `not_found`.
+* List tools take `cursor` and `limit` (default 20, at most 100) and return `next_cursor` while more remain.
+* Tools available now: `fjord_status`. The rest of the MVP tools follow in M1.
+
+To use it from an MCP client such as Claude Code, register the command `fjord --vault /path/to/vault serve --stdio`.
+
 ### `fjord service`
 ```bash
 fjord service install [--http [<addr>]]

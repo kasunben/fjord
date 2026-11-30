@@ -14,7 +14,7 @@
 * **Deliverables:** FTS5 tables; extraction of Markdown, plain text and JSON into `.fjord/cache/`.
 * **Done when:** search returns ranked hits across all three zones.
 
-#### 1.3 — MCP server over stdio
+#### ✅ 1.3 — MCP server over stdio
 * **Spec:** §8.2, §13.3
 * **Deliverables:** `fjord serve --stdio` on `rmcp`, `owner` preset, fixed error codes, pagination.
 * **Done when:** MCP Inspector connects and lists tools.

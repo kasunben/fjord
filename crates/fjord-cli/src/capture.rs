@@ -22,7 +22,9 @@ use fjord_core::{
 
 use fjord_git::{Git, VaultLock};
 
-use crate::{Globals, UsageError, ids, vault::Vault};
+use fjord_git::Vault;
+
+use crate::{Globals, UsageError, ids};
 
 /// Most attempts to find a free file name in one second.
 const MAX_ATTEMPTS: u32 = 10_000;

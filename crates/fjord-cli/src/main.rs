@@ -7,8 +7,8 @@ mod ids;
 mod init;
 mod log;
 mod prompt;
+mod serve;
 mod status;
-mod vault;
 
 use std::{path::PathBuf, process::ExitCode};
 
@@ -74,6 +74,8 @@ enum Command {
     Config(config::ConfigArgs),
     /// Check the vault and say in plain words what to fix.
     Doctor(doctor::DoctorArgs),
+    /// Run the MCP server for AI agents and apps.
+    Serve(serve::ServeArgs),
 }
 
 /// Global options every command can read.
@@ -131,6 +133,7 @@ fn main() -> ExitCode {
         Command::Log(args) => log::run(args, globals),
         Command::Config(args) => config::run(args, globals),
         Command::Doctor(args) => doctor::run(args, globals),
+        Command::Serve(args) => serve::run(args, globals),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

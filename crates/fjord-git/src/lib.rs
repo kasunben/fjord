@@ -5,8 +5,69 @@
 //! through a shell (`AGENTS.md` invariant 5).
 
 mod lock;
+pub mod status;
+pub mod vault;
 
 pub use lock::{DEFAULT_WAIT, LOCK_FILE, LockError, VaultLock};
+pub use vault::{Vault, VaultError};
+
+/// An error from a vault operation shared by the CLI and the MCP server.
+#[derive(Debug)]
+pub enum Error {
+    /// The vault could not be opened.
+    Vault(VaultError),
+    /// Git failed.
+    Git(GitError),
+    /// The vault lock could not be taken.
+    Lock(LockError),
+    /// A file or folder could not be read or written.
+    Io {
+        /// What was being read or written.
+        what: String,
+        /// The underlying error.
+        source: std::io::Error,
+    },
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Vault(e) => write!(f, "{e}"),
+            Error::Git(e) => write!(f, "{e}"),
+            Error::Lock(e) => write!(f, "{e}"),
+            Error::Io { what, source } => write!(f, "cannot read or write {what}: {source}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Error::Vault(e) => Some(e),
+            Error::Git(e) => Some(e),
+            Error::Lock(e) => Some(e),
+            Error::Io { source, .. } => Some(source),
+        }
+    }
+}
+
+impl From<VaultError> for Error {
+    fn from(e: VaultError) -> Self {
+        Error::Vault(e)
+    }
+}
+
+impl From<GitError> for Error {
+    fn from(e: GitError) -> Self {
+        Error::Git(e)
+    }
+}
+
+impl From<LockError> for Error {
+    fn from(e: LockError) -> Self {
+        Error::Lock(e)
+    }
+}
 
 use std::{
     ffi::OsStr,

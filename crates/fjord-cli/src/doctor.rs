@@ -13,7 +13,9 @@ use fjord_core::{
 use fjord_git::{Git, LockError, VaultLock};
 use serde::Serialize;
 
-use crate::{Globals, vault};
+use fjord_git::vault;
+
+use crate::Globals;
 
 /// Arguments for `fjord doctor`.
 #[derive(Debug, Args)]

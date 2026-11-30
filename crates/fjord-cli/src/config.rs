@@ -16,7 +16,9 @@ use fjord_core::{
 use fjord_git::{Git, VaultLock};
 use serde_json::Value;
 
-use crate::{Globals, NotFound, UsageError, vault::Vault};
+use fjord_git::Vault;
+
+use crate::{Globals, NotFound, UsageError};
 
 /// Arguments for `fjord config`.
 #[derive(Debug, Args)]

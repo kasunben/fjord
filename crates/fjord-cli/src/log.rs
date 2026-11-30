@@ -5,7 +5,9 @@ use clap::Args;
 use fjord_git::Git;
 use serde::Serialize;
 
-use crate::{Globals, UsageError, vault::Vault};
+use fjord_git::Vault;
+
+use crate::{Globals, UsageError};
 
 /// Arguments for `fjord log`.
 #[derive(Debug, Args)]
