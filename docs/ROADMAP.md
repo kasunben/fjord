@@ -34,7 +34,7 @@ Milestones, task IDs and status for building Fjord as specified in [`SPEC.md`](.
 | 0.4 | Note format: wiki frontmatter and raw sidecar | ✅ |
 | 0.5 | `fjord capture` with collision-free naming and size limit | ✅ |
 | 0.6 | Local Git commits and single-writer lock | ✅ |
-| 0.7 | `fjord status` and `fjord log` | |
+| 0.7 | `fjord status` and `fjord log` | ✅ |
 | 0.8 | `fjord config get\|set` | |
 | 0.9 | `fjord doctor` (baseline checks) | |
 | 1.1 | Incremental index keyed by blob OID | |

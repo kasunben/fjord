@@ -31,8 +31,7 @@ pub const FJORDIGNORE_FILE: &str = ".fjordignore";
 pub const KEEP_FILE: &str = ".gitkeep";
 
 /// Contents of a new vault's `.gitignore`.
-pub const GITIGNORE: &str =
-    "# Fjord local state: index, cache, audit log, lock, device id\n.fjord/\n";
+pub const GITIGNORE: &str = "# Fjord local state: index, cache, audit log, lock, device id\n.fjord/\n\n# Operating system clutter\n.DS_Store\nThumbs.db\ndesktop.ini\n";
 
 /// Contents of a new vault's `.fjordignore`.
 pub const FJORDIGNORE: &str = "# Files Fjord skips when capturing, indexing and curating (gitignore syntax)\n.DS_Store\nThumbs.db\n*.tmp\n*~\n";

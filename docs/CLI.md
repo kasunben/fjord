@@ -114,11 +114,40 @@ fjord status [--json]
 ```
 Show counts per zone, uncommitted and unpushed changes, pending raw files, conflicts, and the last backup. Spec: §10.3.
 
+```text
+Vault    /Users/me/notes (main)
+Device   MacBook-Pro (k7f3ab)
+Zones    raw 3 files in stdin/ · wiki 1 file · out 0 files in stdout/
+Changes  1 change not committed
+Remote   origin (git@example.com:me/notes.git) · 1 commit not pushed
+```
+
+* Zone counts are files on disk, skipping dotfiles, raw sidecars and `.fjordignore` matches. A zone's folder is shown when it is not the default.
+* `-v` lists the uncommitted paths. The remote line says `not pushed yet` when the branch has no upstream, and `up to date` when nothing is waiting.
+* Pending raw files (M4), conflicts (M2) and the last backup (M6) are added when those features exist.
+
+`--json` prints one object; fields are only ever added:
+
+| Field | Meaning |
+| :--- | :--- |
+| `vault`, `vault_id`, `branch` | Vault folder, id, and current branch (`null` when detached) |
+| `device` | `{device_id, name}` for this device (`name` is `null` if not in `fjord.json`) |
+| `zones` | `{raw, wiki, out}`, each `{folder, files}` |
+| `uncommitted`, `uncommitted_paths` | Number and list of uncommitted paths |
+| `remote` | `{name, url, upstream}`, or `null` when no remote is set |
+| `unpushed` | Commits not on the upstream, or `null` when there is no upstream yet |
+
 ### `fjord log`
 ```bash
 fjord log [--limit <n>] [--json]
 ```
-Show vault history with real commit messages (decrypted when encryption is on). Spec: §7.8.
+Show vault history with real commit messages (decrypted when encryption is on), newest first; `--limit` defaults to 20. Spec: §7.8.
+
+```text
+f76352b  2026-11-30 22:45  Fjord  fjord: capture 1 item
+```
+
+`--json` prints an array of `{commit, date, author, message}`: the full commit id, the author date in RFC 3339, the author name and the message's first line.
 
 ### `fjord config`
 ```bash

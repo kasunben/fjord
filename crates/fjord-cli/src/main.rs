@@ -3,7 +3,9 @@
 mod capture;
 mod ids;
 mod init;
+mod log;
 mod prompt;
+mod status;
 mod vault;
 
 use std::{path::PathBuf, process::ExitCode};
@@ -33,13 +35,21 @@ struct Cli {
     #[arg(long, global = true, env = "FJORD_VAULT", value_name = "PATH")]
     vault: Option<PathBuf>,
 
+    /// Machine-readable output (read commands).
+    #[arg(long, global = true)]
+    json: bool,
+
     /// Accept confirmations and defaults; never prompt.
     #[arg(long, global = true)]
     yes: bool,
 
     /// Print only errors.
-    #[arg(short, long, global = true)]
+    #[arg(short, long, global = true, conflicts_with = "verbose")]
     quiet: bool,
+
+    /// More detail (never prints note contents, tokens or keys).
+    #[arg(short, long, global = true)]
+    verbose: bool,
 
     #[command(subcommand)]
     command: Command,
@@ -51,6 +61,10 @@ enum Command {
     Init(init::InitArgs),
     /// Add files, standard input or a text note to the raw zone.
     Capture(capture::CaptureArgs),
+    /// Show files per zone, uncommitted changes and unpushed commits.
+    Status(status::StatusArgs),
+    /// Show vault history.
+    Log(log::LogArgs),
 }
 
 /// Global options every command can read.
@@ -58,10 +72,14 @@ enum Command {
 pub struct Globals {
     /// `--vault` / `FJORD_VAULT`.
     pub vault: Option<PathBuf>,
+    /// Machine-readable output.
+    pub json: bool,
     /// Never prompt.
     pub yes: bool,
     /// Print only errors.
     pub quiet: bool,
+    /// More detail.
+    pub verbose: bool,
 }
 
 /// An error caused by bad arguments; exits with [`EXIT_USAGE`].
@@ -80,12 +98,16 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let globals = Globals {
         vault: cli.vault,
+        json: cli.json,
         yes: cli.yes,
         quiet: cli.quiet,
+        verbose: cli.verbose,
     };
     let result = match cli.command {
         Command::Init(args) => init::run(args, globals),
         Command::Capture(args) => capture::run(args, globals),
+        Command::Status(args) => status::run(args, globals),
+        Command::Log(args) => log::run(args, globals),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

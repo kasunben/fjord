@@ -68,6 +68,32 @@ impl std::error::Error for GitError {
     }
 }
 
+/// One uncommitted change from `git status`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatusEntry {
+    /// Two-letter porcelain code, e.g. ` M` or `??`.
+    pub code: String,
+    /// Path relative to the working tree.
+    pub path: String,
+}
+
+/// One commit from `git log`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogEntry {
+    /// Full commit id.
+    pub commit: String,
+    /// Abbreviated commit id.
+    pub short: String,
+    /// Author date, ISO 8601 with offset.
+    pub date: String,
+    /// Author name.
+    pub author: String,
+    /// Author email.
+    pub email: String,
+    /// First line of the message.
+    pub subject: String,
+}
+
 /// A Git working tree at a fixed path.
 #[derive(Debug, Clone)]
 pub struct Git {
@@ -156,6 +182,86 @@ impl Git {
             .run("rev-parse", ["--short", "HEAD"])?
             .trim()
             .to_string())
+    }
+
+    /// The current branch name, or `None` on a detached HEAD.
+    pub fn branch(&self) -> Result<Option<String>, GitError> {
+        let name = self.run("branch", ["--show-current"])?.trim().to_string();
+        Ok((!name.is_empty()).then_some(name))
+    }
+
+    /// Uncommitted changes: modified, staged and untracked paths.
+    pub fn status_entries(&self) -> Result<Vec<StatusEntry>, GitError> {
+        let out = self.run("status", ["--porcelain=v1", "-z", "--untracked-files=all"])?;
+        let mut entries = Vec::new();
+        let mut fields = out.split('\0').filter(|f| !f.is_empty());
+        while let Some(field) = fields.next() {
+            if field.len() < 4 {
+                continue;
+            }
+            let code = field[..2].to_string();
+            let path = field[3..].to_string();
+            // Renames and copies are followed by the original path.
+            if code.starts_with('R') || code.starts_with('C') {
+                fields.next();
+            }
+            entries.push(StatusEntry { code, path });
+        }
+        Ok(entries)
+    }
+
+    /// The upstream branch of the current branch, e.g. `origin/main`.
+    pub fn upstream(&self) -> Option<String> {
+        self.run(
+            "rev-parse",
+            ["--abbrev-ref", "--symbolic-full-name", "@{upstream}"],
+        )
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+    }
+
+    /// Commits on the current branch not yet on its upstream; `None` when
+    /// there is no upstream.
+    pub fn ahead_of_upstream(&self) -> Result<Option<u64>, GitError> {
+        if self.upstream().is_none() {
+            return Ok(None);
+        }
+        let count = self.run("rev-list", ["--count", "@{upstream}..HEAD"])?;
+        Ok(count.trim().parse().ok())
+    }
+
+    /// The URL of a remote, or `None` if it does not exist.
+    pub fn remote_url(&self, name: &str) -> Option<String> {
+        self.run("remote", ["get-url", "--", name])
+            .ok()
+            .map(|s| s.trim().to_string())
+    }
+
+    /// The newest `limit` commits on the current branch, newest first.
+    pub fn log(&self, limit: usize) -> Result<Vec<LogEntry>, GitError> {
+        let count = format!("--max-count={limit}");
+        let out = self.run(
+            "log",
+            [
+                count.as_str(),
+                "--format=%H%x1f%h%x1f%aI%x1f%an%x1f%ae%x1f%s%x1e",
+            ],
+        )?;
+        Ok(out
+            .split('\x1e')
+            .filter_map(|record| {
+                let mut f = record.trim_start_matches('\n').split('\x1f');
+                Some(LogEntry {
+                    commit: f.next()?.to_string(),
+                    short: f.next()?.to_string(),
+                    date: f.next()?.to_string(),
+                    author: f.next()?.to_string(),
+                    email: f.next()?.to_string(),
+                    subject: f.next()?.to_string(),
+                })
+            })
+            .collect())
     }
 
     /// Add a remote.

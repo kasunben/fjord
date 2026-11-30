@@ -66,3 +66,45 @@ fn failures_report_subcommand() {
 fn version_is_available() {
     assert!(Git::version().unwrap().starts_with("git version"));
 }
+
+#[test]
+fn status_upstream_and_log() {
+    let dir = tempfile::tempdir().unwrap();
+    let g = git(dir.path());
+    g.init("main").unwrap();
+    fs::write(dir.path().join("a.txt"), "a").unwrap();
+    g.commit_paths(&["a.txt"], "first").unwrap();
+    assert_eq!(g.branch().unwrap().as_deref(), Some("main"));
+    assert_eq!(g.ahead_of_upstream().unwrap(), None);
+    assert_eq!(g.remote_url("origin"), None);
+
+    fs::write(dir.path().join("a.txt"), "changed").unwrap();
+    fs::write(dir.path().join("new file.md"), "n").unwrap();
+    let mut entries = g.status_entries().unwrap();
+    entries.sort_by(|a, b| a.path.cmp(&b.path));
+    let got: Vec<(&str, &str)> = entries
+        .iter()
+        .map(|e| (e.code.as_str(), e.path.as_str()))
+        .collect();
+    assert_eq!(got, [(" M", "a.txt"), ("??", "new file.md")]);
+
+    // A local bare remote with an upstream.
+    let bare = tempfile::tempdir().unwrap();
+    git(bare.path()).run("init", ["--quiet", "--bare"]).unwrap();
+    g.remote_add("origin", bare.path().to_str().unwrap())
+        .unwrap();
+    g.run("push", ["--quiet", "-u", "origin", "main"]).unwrap();
+    assert_eq!(g.upstream().as_deref(), Some("origin/main"));
+    assert_eq!(g.ahead_of_upstream().unwrap(), Some(0));
+    g.commit_paths(&["a.txt"], "second: with | odd chars")
+        .unwrap();
+    assert_eq!(g.ahead_of_upstream().unwrap(), Some(1));
+
+    let log = g.log(10).unwrap();
+    assert_eq!(log.len(), 2);
+    assert_eq!(log[0].subject, "second: with | odd chars");
+    assert_eq!(log[1].subject, "first");
+    assert_eq!(log[0].email, fjord_git::FALLBACK_EMAIL);
+    assert!(log[0].commit.starts_with(&log[0].short));
+    assert_eq!(g.log(1).unwrap().len(), 1);
+}

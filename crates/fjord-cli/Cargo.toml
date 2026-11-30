@@ -22,7 +22,8 @@ fjord-core.workspace = true
 fjord-git.workspace = true
 gethostname = "1.1.0"
 getrandom = "0.4.3"
+serde.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
 tempfile = "3.27.0"

@@ -34,7 +34,7 @@
 * **Deliverables:** commit-per-operation in `fjord-git`; `.fjord/lock` handling.
 * **Done when:** a second writer waits or fails cleanly while the lock is held.
 
-#### 0.7 — `fjord status` and `fjord log`
+#### ✅ 0.7 — `fjord status` and `fjord log`
 * **Spec:** §10.3; [`CLI.md`](../CLI.md) §3
 * **Deliverables:** counts per zone, uncommitted and unpushed changes; history listing; `--json` output; global options and exit codes from CLI.md §1.
 * **Done when:** output matches a fixture vault in both text and JSON form.
