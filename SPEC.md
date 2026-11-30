@@ -70,7 +70,7 @@ fjord/
 │   ├── fjord-index/            # Local SQLite + sqlite-vec + entity/link graph store (never committed to Git)
 │   ├── fjord-mcp/              # Official `rmcp` server (stdio + Streamable HTTP), trust middleware, tool handlers
 │   ├── fjord-backup/           # Backup provider traits (Proton Drive CLI, Google Drive API, macOS iCloud, Local/S3)
-│   ├── fjord-cli/              # `fjord` binary (clap): init, clone, serve, digest, backup, status, doctor
+│   ├── fjord-cli/              # `fjord` binary (clap): init, clone, serve, digest, backup, status, audit-pii
 │   └── fjord-wasm/             # `wasm-bindgen` bindings exposing `fjord-core` to Web/Mobile/Desktop apps
 ├── docs/                       # Development workflow and CI policy
 └── SPEC.md                     # This document
