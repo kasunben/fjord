@@ -19,7 +19,7 @@
 * **Deliverables:** `fjord serve --stdio` on `rmcp`, `owner` preset, fixed error codes, pagination.
 * **Done when:** MCP Inspector connects and lists tools.
 
-#### 1.4 — MVP tools
+#### ✅ 1.4 — MVP tools
 * **Spec:** §13.1, §13.4
 * **Deliverables:** `fjord_search`, `fjord_list`, `fjord_read`, `fjord_capture`, `fjord_wiki_write` (with `base_hash` conflict check), `fjord_status`.
 * **Done when:** each tool has integration tests against a fixture vault.

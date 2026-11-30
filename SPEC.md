@@ -225,6 +225,7 @@ Secrets (tokens, API keys, the user word list) never go in `fjord.json`. They li
 * **Write-once:** a raw file is never modified after capture. Corrections are new captures.
 * **Size limit:** `raw.max_file_mb` (default 25). Git LFS may be considered later.
 * **File naming:** `<raw>/<client>/<YYYYMMDDTHHMMSSZ>-<device_id>[-<slug>][-<n>].<ext>`. The slug is omitted when encryption is on (§7.7). Names are claimed with exclusive create, so nothing is ever overwritten; when a name is taken, a counter `-<n>` (from 2) is added.
+* **Captured over MCP:** the content travels in the call (text or base64), never as a path on the server, and is stored in `<raw>/mcp/`. The server chooses the folder; a tool argument cannot. A capture is refused if its folder is reached through a symlink.
 * **Sidecar:** each raw file has `<name>.meta.json` holding `id` (ULID), `client`, `device_id`, `captured_at` (RFC 3339), `original_name` (encrypted), `sensitivity`, `tags`. Sidecars are strict JSON: unknown fields are rejected, and only `original_name`, `sensitivity` and `tags` are optional (absent sensitivity means `private`).
 
 ### 6.5 Wiki Note Format
@@ -368,7 +369,8 @@ Local stdio defaults to `owner`.
 * Keyed by `(logical_path, git_blob_oid)`. Fjord compares indexed blob OIDs with the current tree and decrypts only changed files. Stable thanks to deterministic encryption (§7.2).
 * The plaintext SHA-256 is also stored for duplicate detection.
 * Current OIDs come from Git itself: the index's OID for clean tracked files, and `git hash-object` (with Git's filters) for modified and untracked files, so uncommitted work is indexed too.
-* Indexed files: everything in the three zones except dotfiles and dot-folders, raw sidecars (their metadata joins the raw file's entry) and `.fjordignore` matches.
+* Indexed files: everything in the three zones except dotfiles and dot-folders, raw sidecars (their metadata joins the raw file's entry), `.fjordignore` matches, and symlinks (including anything reached through one), so nothing outside the vault is ever read.
+* Each entry also stores the note's id (sidecar, else frontmatter), tags, page type and date. A note's date is when a raw file was captured, or a page's `updated` (else `created`) time.
 * The index is a cache in `.fjord/index.db`. A sync is one transaction, and an index with a different schema version is dropped and rebuilt.
 
 ### 9.2 Storage Protection
@@ -382,7 +384,9 @@ Local stdio defaults to `owner`.
   * Text is extracted from Markdown (frontmatter title, tags and sensitivity, then body), plain text and JSON (`key.path: value` lines; title from a top-level `title` or `name`). Raw files add their sidecar's original name and tags. Other types are listed but not searchable until M3 extraction.
   * Extracted text is cached in `.fjord/cache/<sha256>.txt`, reused for identical content and pruned when unused.
   * Ranking is BM25 weighted title 10, tags 5, body 1. Every word must match, the last word also as a prefix, and accents are folded. Each word is quoted before it reaches FTS5, so query text can never use FTS syntax.
-  * A sidecar change re-indexes its raw file. `secret` notes keep a metadata row only: no title, text or cache file.
+  * A sidecar change re-indexes its raw file. `secret` notes keep a metadata row only (path, zone, hashes, size, id and date): no title, tags, type, text or cache file.
+  * A raw file takes the stricter of its sidecar's sensitivity and any label inside the file: captured content can raise the level but never lower it.
+  * **Filters:** zones, tags (all must match), page type, and a date range with the offset applied. Undated notes never match a date filter.
 * **Semantic:** `sqlite-vec` embeddings, local model by default. A cloud embedding service is treated like a cloud curator and limited by `max_sensitivity`.
 * **Graph:** `[[wikilinks]]`, Markdown links, tags and frontmatter relations in `nodes`/`edges` tables.
 
@@ -409,7 +413,8 @@ One Fjord process writes to a vault at a time. The CLI hands work to a running F
 
 ### 10.4 Concurrent Edits
 * Raw captures never collide (unique names per device and time).
-* Humans may edit the wiki. Writers send the blob hash they read; if the page changed, the write is rejected and the writer re-reads and retries.
+* Humans may edit the wiki. Writers send the blob hash they read; if the page changed, the write is rejected and the writer re-reads and retries. A write without a hash only creates a new page.
+* An uncommitted edit in a page is committed on its own before a write replaces the page, so it stays in history.
 * `locked: true` keeps the curator out of a page.
 * Curator commits use the author name `Fjord Curator`.
 * Remaining Git conflicts are resolved by the merge driver (§7.2); unresolvable hunks keep both versions with conflict markers and are flagged in `fjord status`.
@@ -463,6 +468,9 @@ One Fjord process writes to a vault at a time. The CLI hands work to a running F
 | Curate | `fjord_pending`, `fjord_mark_digested` | For an external curator agent |
 | Admin | `fjord_status` | Output limited by scope |
 
+* **`fjord_read`** returns metadata, the blob `hash` of the bytes read, and the file's whole text (frontmatter included) for Markdown, plain text and JSON in UTF-8; `content` is `null` for other files until extraction arrives (M3). Text comes in parts of at most 64 KB with a `next_cursor`. It opens only files that search and list show, spelled exactly. An id used by several files is a `conflict` that names them.
+* **`fjord_wiki_write`** takes a vault-relative `.md` path in the wiki and the whole page (at most 1 MB). Fjord keeps the page's `id` and `created`, sets `updated`, keeps the sensitivity when it is left out, and keeps all frontmatter when the content has none.
+
 ### 13.2 Preset Matrix
 | Tool | owner | curator | capture | assistant | reader |
 | :--- | :---: | :---: | :---: | :---: | :---: |
@@ -478,9 +486,12 @@ One Fjord process writes to a vault at a time. The CLI hands work to a running F
 * Prompts: `curate`, `weekly-review`.
 * Fixed error codes (`not_found`, `conflict`, `too_large`, `rate_limited`, `invalid_argument`); "not allowed" is reported as `not_found`.
 * Response size limits and pagination cursors on every list-returning tool.
+* Unknown or malformed arguments are `invalid_argument`. Paths are vault-relative, with the configured folder names; zone filters use the logical names `raw`, `wiki` and `out`.
 
 ### 13.4 MVP Subset
 The MVP (milestones M0–M1) ships `fjord serve --stdio` and a localhost HTTP endpoint with a static `owner` token, exposing `fjord_search` (FTS5), `fjord_list`, `fjord_read`, `fjord_capture`, `fjord_wiki_write` and `fjord_status`.
+
+**MVP limit:** until redaction (M3) and the curator's review branch (M4) exist, `fjord_search`, `fjord_list`, `fjord_read` and `fjord_wiki_write` answer only the `owner` preset, and every other preset gets `not_found`. This narrows §13.2; `fjord_capture` and `fjord_status` follow it as written. Secret notes are not yet searched (§9.2).
 
 ---
 
@@ -538,3 +549,4 @@ Before a milestone is marked complete, automated tests MUST verify the criteria 
 | :--- | :--- | :--- |
 | 0.1.0 | 2026-11-30 | Rebaseline after review: zones with configurable folders; plaintext working tree with AES-SIV/`age` Git encryption; per-sensitivity data keys, pairing and recovery kit; presets and scopes replace trust tiers; OAuth and audit for remote access; SQLCipher index with blob-OID change detection; digest ledger and review branch; folder/rclone backups with restore; expanded MCP tools; threat model, glossary, non-goals and platforms; roadmap moved to `docs/ROADMAP.md`. |
 | 0.1.1 | 2026-11-30 | CLI review settled; command reference moved to `docs/CLI.md`; `fjord service` added to the MVP. |
+| 0.1.2 | 2026-12-01 | MVP tool behaviour: read, wiki write and MCP capture rules; search filters and index metadata; symlinks never followed; raw content cannot lower its captured sensitivity; owner-only limit for content tools. |

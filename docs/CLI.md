@@ -207,6 +207,8 @@ Add one or more files (or standard input with `-`, or a quick note with `--text`
 | `--sensitivity <level>` | `public`, `internal`, `private` or `secret` (default from `encryption.capture_default_sensitivity`) |
 | `--tag <tag>` | Add a tag; repeatable |
 
+A raw folder that is reached through a symlink is refused, so a capture never leaves the vault.
+
 ### `fjord search`
 ```bash
 fjord search <query> [--zone raw|wiki|out] [--tag <tag>] [--limit <n>] [--json]
@@ -252,7 +254,22 @@ Start the MCP server. `--stdio` runs with the `owner` preset. `--http` listens o
 * The client's preset comes only from the transport: stdio is always `owner`. Tools never accept a preset or scope from the client.
 * Tool failures are results with `isError: true` and `{"error": {"code", "message"}}`, where `code` is one of `not_found`, `conflict`, `too_large`, `rate_limited`, `invalid_argument` or `internal`. A tool the preset may not call reports `not_found`.
 * List tools take `cursor` and `limit` (default 20, at most 100) and return `next_cursor` while more remain.
-* Tools available now: `fjord_status`. The rest of the MVP tools follow in M1.
+* Unknown or malformed arguments are `invalid_argument`. A tool that waits longer than `FJORD_LOCK_WAIT_MS` for another writer reports `conflict`; search and list wait too, because they update the index first.
+* Paths are vault-relative, with the vault's folder names. `zones` take the logical names `raw`, `wiki` and `out`.
+
+| Tool | Arguments (`*` required) | Result |
+| :--- | :--- | :--- |
+| `fjord_search` | `query`*, `zones`, `tags`, `type`, `since`, `until`, `limit`, `cursor` | `{items: [{path, zone, title, snippet, score}], next_cursor?}` |
+| `fjord_list` | `zones`, `folder`, `tags`, `limit`, `cursor` | `{items: [{path, zone, title, id?, type?, tags, date?, sensitivity, size}], next_cursor?}`, ordered by path |
+| `fjord_read` | `path` or `id`, `cursor` | `{path, zone, hash, size, title, id?, type?, tags, sensitivity, date?, source?, content, next_cursor?}` |
+| `fjord_capture` | `text` or `content_base64`, `file_name`, `sensitivity`, `tags` | `{path, id}`; stored in `<raw>/mcp/` |
+| `fjord_wiki_write` | `path`*, `content`*, `base_hash` | `{path, id, hash, created}` |
+| `fjord_status` | none | The `fjord status --json` object; only `zones` for limited presets |
+
+* `since` and `until` take a day (`2026-11-30`, UTC, inclusive) or an RFC 3339 time.
+* `fjord_read` sends the text of Markdown, plain text and JSON files in parts of at most 64 KB (`content` is `null` for other files). Search words must all match, and secret notes are not searched.
+* `fjord_wiki_write` creates a page, or replaces it when `base_hash` is the `hash` from `fjord_read`; otherwise it reports `conflict`. Pages are at most 1 MB. It keeps the page's `id`, `created` and, when left out, `sensitivity`; content without frontmatter keeps the page's own. Each write is one commit (`fjord: create wiki page` or `fjord: update wiki page`), preceded by `fjord: save wiki page before update` when the page held an uncommitted edit.
+* `fjord_capture` follows `raw.max_file_mb` (`too_large`) and `.fjordignore`.
 
 To use it from an MCP client such as Claude Code, register the command `fjord --vault /path/to/vault serve --stdio`.
 
