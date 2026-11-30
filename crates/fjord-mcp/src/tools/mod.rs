@@ -3,10 +3,12 @@
 //!
 //! Every function checks the preset first (`AGENTS.md` invariant 3).
 
+mod capture;
 mod list;
 mod read;
 mod search;
 mod status;
+mod wiki_write;
 
 use std::{path::PathBuf, time::Duration};
 
@@ -22,10 +24,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{ErrorCode, ToolError};
 
+pub use capture::{CaptureArgs, Captured, SensitivityName, capture};
 pub use list::{ListArgs, ListItem, list};
 pub use read::{MAX_READ_BYTES, Note, ReadArgs, Source, read};
 pub use search::{SearchArgs, SearchHit, search};
 pub use status::{StatusArgs, status};
+pub use wiki_write::{PageWritten, WikiWriteArgs, wiki_write};
 
 /// Longest title sent in a list or search result.
 const MAX_TITLE_CHARS: usize = 200;

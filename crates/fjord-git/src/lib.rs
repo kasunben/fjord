@@ -10,6 +10,7 @@ mod lock;
 pub mod paths;
 pub mod status;
 pub mod vault;
+pub mod wiki;
 
 pub use lock::{DEFAULT_WAIT, LOCK_FILE, LockError, VaultLock, wait_from_env};
 pub use vault::{Vault, VaultError};

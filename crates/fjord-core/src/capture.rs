@@ -18,6 +18,9 @@ pub const MAX_EXT_LEN: usize = 10;
 /// Default client name for captures from the CLI.
 pub const CLI_CLIENT: &str = "cli";
 
+/// Client folder for captures over MCP.
+pub const MCP_CLIENT: &str = "mcp";
+
 /// Extension for `--text` notes.
 pub const TEXT_NOTE_EXT: &str = "md";
 

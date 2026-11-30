@@ -133,7 +133,18 @@ fn client_connects_lists_tools_and_calls_status() {
         .iter()
         .map(|t| t["name"].as_str().unwrap())
         .collect();
-    assert!(names.contains(&"fjord_status"), "{list}");
+    assert_eq!(
+        names,
+        [
+            "fjord_capture",
+            "fjord_list",
+            "fjord_read",
+            "fjord_search",
+            "fjord_status",
+            "fjord_wiki_write",
+        ],
+        "the MVP tools"
+    );
     for tool in list["result"]["tools"].as_array().unwrap() {
         assert!(tool["description"].as_str().is_some_and(|d| !d.is_empty()));
         assert_eq!(tool["inputSchema"]["type"], "object");

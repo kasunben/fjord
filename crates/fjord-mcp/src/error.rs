@@ -122,6 +122,33 @@ impl From<fjord_index::IndexError> for ToolError {
     }
 }
 
+impl From<fjord_git::capture::CaptureError> for ToolError {
+    fn from(e: fjord_git::capture::CaptureError) -> Self {
+        use fjord_git::capture::CaptureError as E;
+        let code = match e {
+            E::Lock(lock) => return lock.into(),
+            E::Invalid(_) | E::Excluded(_) => ErrorCode::InvalidArgument,
+            E::TooLarge { .. } => ErrorCode::TooLarge,
+            E::Vault(_) | E::Io { .. } | E::Commit(_) => ErrorCode::Internal,
+        };
+        Self::new(code, e.to_string())
+    }
+}
+
+impl From<fjord_git::wiki::WriteError> for ToolError {
+    fn from(e: fjord_git::wiki::WriteError) -> Self {
+        use fjord_git::wiki::WriteError as E;
+        let code = match e {
+            E::Lock(lock) => return lock.into(),
+            E::Invalid(_) => ErrorCode::InvalidArgument,
+            E::Conflict(_) => ErrorCode::Conflict,
+            E::TooLarge => ErrorCode::TooLarge,
+            E::Vault(_) | E::Io { .. } | E::Git(_) => ErrorCode::Internal,
+        };
+        Self::new(code, e.to_string())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
