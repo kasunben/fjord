@@ -44,7 +44,7 @@
 * **Deliverables:** dot-path get/set on `fjord.json` with schema validation and a commit per change.
 * **Done when:** invalid values are rejected with exit code 2 and the file is unchanged.
 
-#### 0.9 — `fjord doctor` (baseline)
+#### ✅ 0.9 — `fjord doctor` (baseline)
 * **Spec:** [`CLI.md`](../CLI.md) §3
 * **Deliverables:** checks for Git availability, vault layout, `fjord.json` validity and lock state, with plain-language fixes.
 * **Done when:** each failing check in a broken fixture vault is reported with a fix.

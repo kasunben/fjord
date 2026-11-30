@@ -169,6 +169,21 @@ fjord doctor [--json]
 ```
 Check Git, Git filters, keychain access, the index, the remote and backups, and say in plain words what to fix. Spec: §5.
 
+```text
+✓ git          git version 2.50.1
+✓ manifest     fjord.json is valid
+✗ local-state  .gitignore does not exclude .fjord/, so local state could be committed
+               Fix: Add a line `.fjord/` to .gitignore in the vault and commit it
+! zones        missing zone folder(s): wiki/
+               Fix: Create them in the vault with: mkdir wiki
+1 problem(s) to fix, 1 warning(s).
+```
+
+* Checks today: `git` (installed), `vault` (found), `manifest` (`fjord.json` valid), `repository` (a Git repository), `local-state` (`.fjord/` exists and is ignored by Git), `zones` (folders exist), `device` (this device's ID is valid and listed), `lock` (no other writer) and `identity` (Git name and email). Later milestones add Git filters, keychain, index, remote and backup checks.
+* Each check is `✓` ok, `!` a warning or `✗` a problem, and every warning or problem comes with a fix. Checks that depend on a failed one are skipped.
+* Exits 1 if any check fails; warnings alone exit 0. `-q` shows only warnings and problems.
+* `--json` prints `{ok, checks: [{check, status, message, fix}]}` with `status` one of `ok`, `warn`, `fail`; checks may be added later.
+
 ---
 
 ## 4. Notes

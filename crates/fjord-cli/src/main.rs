@@ -2,6 +2,7 @@
 
 mod capture;
 mod config;
+mod doctor;
 mod ids;
 mod init;
 mod log;
@@ -71,6 +72,8 @@ enum Command {
     Log(log::LogArgs),
     /// Show or change settings in fjord.json.
     Config(config::ConfigArgs),
+    /// Check the vault and say in plain words what to fix.
+    Doctor(doctor::DoctorArgs),
 }
 
 /// Global options every command can read.
@@ -127,9 +130,12 @@ fn main() -> ExitCode {
         Command::Status(args) => status::run(args, globals),
         Command::Log(args) => log::run(args, globals),
         Command::Config(args) => config::run(args, globals),
+        Command::Doctor(args) => doctor::run(args, globals),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
+        // The report already explains each problem.
+        Err(err) if err.downcast_ref::<doctor::Unhealthy>().is_some() => ExitCode::FAILURE,
         Err(err) => {
             eprintln!("error: {err:#}");
             if err.downcast_ref::<UsageError>().is_some() {
