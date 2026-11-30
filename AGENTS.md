@@ -58,7 +58,7 @@ Per [`docs/ci.md`](docs/ci.md), GitHub Actions CI runs **only** on `main` commit
 
 ## 3. Token-Efficiency & Execution Rules
 
-1. **Require Explicit Task Target:** Never guess or auto-pick the next roadmap item. Start work only when given an explicit task ID (e.g., `1.2`) or workstream leg.
+1. **Require Explicit Task Target:** Read `CURRENT_TASK.md` first when present; if absent, ask the developer which task ID or workstream leg to run via the `/fj-task-start` skill. Never guess or auto-pick the next roadmap item. Start work only when given an explicit task ID (e.g., `1.2`) or workstream leg.
 2. **Minimal Context Loading:** Read only the assigned task block in `docs/epics/`, the cited sections of `SPEC.md`, and the 2–5 source files directly relevant to the change. Prefer targeted `rg` symbol lookups over full-file dumps.
 3. **Transient Task Tracking (`CURRENT_TASK.md`):** Create `CURRENT_TASK.md` (`<= 100` lines, gitignored) during `/fj-task-start` and delete it (`rm -f CURRENT_TASK.md`) during `/fj-update-task-docs` before opening a PR.
 4. **Compact Outputs:** Keep implementation plans to 3–5 bullets and verification results to a compact Markdown Pass/Fail table. Only include raw compiler/test output when diagnosing a failure.
