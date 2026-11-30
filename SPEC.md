@@ -367,6 +367,9 @@ Local stdio defaults to `owner`.
 ### 9.1 Change Detection
 * Keyed by `(logical_path, git_blob_oid)`. Fjord compares indexed blob OIDs with the current tree and decrypts only changed files. Stable thanks to deterministic encryption (§7.2).
 * The plaintext SHA-256 is also stored for duplicate detection.
+* Current OIDs come from Git itself: the index's OID for clean tracked files, and `git hash-object` (with Git's filters) for modified and untracked files, so uncommitted work is indexed too.
+* Indexed files: everything in the three zones except dotfiles and dot-folders, raw sidecars (their metadata joins the raw file's entry) and `.fjordignore` matches.
+* The index is a cache in `.fjord/index.db`. A sync is one transaction, and an index with a different schema version is dropped and rebuilt.
 
 ### 9.2 Storage Protection
 * The index is SQLCipher-encrypted with a key in the OS keychain. (`sqlite-vec` compatibility with SQLCipher is verified early.)

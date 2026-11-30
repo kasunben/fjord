@@ -4,7 +4,7 @@
 **Platforms:** macOS and Linux.
 **Out of scope:** encryption, semantic search, OCR/Office extraction, remote exposure, OAuth.
 
-#### 1.1 — Incremental index keyed by blob OID
+#### ✅ 1.1 — Incremental index keyed by blob OID
 * **Spec:** §9.1
 * **Deliverables:** `fjord-index` SQLite store (plain until M2) keyed by `(logical_path, git_blob_oid)`.
 * **Done when:** modifying one file re-indexes only that file.

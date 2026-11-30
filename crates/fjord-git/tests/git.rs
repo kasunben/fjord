@@ -108,3 +108,34 @@ fn status_upstream_and_log() {
     assert!(log[0].commit.starts_with(&log[0].short));
     assert_eq!(g.log(1).unwrap().len(), 1);
 }
+
+#[test]
+fn blob_oids_cover_clean_dirty_untracked_and_deleted() {
+    let dir = tempfile::tempdir().unwrap();
+    let g = git(dir.path());
+    g.init("main").unwrap();
+    for name in ["clean.md", "dirty.md", "gone.md"] {
+        fs::write(dir.path().join(name), name).unwrap();
+    }
+    fs::write(dir.path().join(".gitignore"), "ignored.md\n").unwrap();
+    g.commit_paths(&["clean.md", "dirty.md", "gone.md", ".gitignore"], "seed")
+        .unwrap();
+    fs::write(dir.path().join("dirty.md"), "changed").unwrap();
+    fs::remove_file(dir.path().join("gone.md")).unwrap();
+    fs::create_dir(dir.path().join("sub")).unwrap();
+    fs::write(dir.path().join("sub/new file.md"), "new").unwrap();
+    fs::write(dir.path().join("ignored.md"), "x").unwrap();
+
+    let oids = g.blob_oids().unwrap();
+    let paths: Vec<&str> = oids.keys().map(String::as_str).collect();
+    assert_eq!(
+        paths,
+        [".gitignore", "clean.md", "dirty.md", "sub/new file.md"]
+    );
+
+    // Each OID equals what `git hash-object` gives for the file now.
+    for (path, oid) in &oids {
+        let expected = g.run("hash-object", [path.as_str()]).unwrap();
+        assert_eq!(oid, expected.trim(), "{path}");
+    }
+}

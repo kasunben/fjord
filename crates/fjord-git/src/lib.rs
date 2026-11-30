@@ -36,6 +36,8 @@ const REDIRECTING_ENV: &[&str] = &[
 pub enum GitError {
     /// The `git` binary could not be started.
     NotInstalled(std::io::Error),
+    /// Talking to a running Git process failed.
+    Io(std::io::Error),
     /// Git ran and reported an error.
     Failed {
         /// The Git subcommand, e.g. `commit`.
@@ -52,6 +54,7 @@ impl fmt::Display for GitError {
                 f,
                 "Git is not installed or not on PATH ({e}). Install Git and try again."
             ),
+            GitError::Io(e) => write!(f, "could not talk to Git: {e}"),
             GitError::Failed { subcommand, stderr } => {
                 write!(f, "git {subcommand} failed: {stderr}")
             }
@@ -62,7 +65,7 @@ impl fmt::Display for GitError {
 impl std::error::Error for GitError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            GitError::NotInstalled(e) => Some(e),
+            GitError::NotInstalled(e) | GitError::Io(e) => Some(e),
             GitError::Failed { .. } => None,
         }
     }
@@ -262,6 +265,63 @@ impl Git {
                 })
             })
             .collect())
+    }
+
+    /// The blob OID of every file in the working tree, keyed by path:
+    /// the index's OID for clean tracked files, and a freshly computed one
+    /// (with Git's filters applied) for modified and untracked files.
+    /// Ignored files and files deleted from the working tree are left out.
+    pub fn blob_oids(&self) -> Result<std::collections::BTreeMap<String, String>, GitError> {
+        let mut oids = std::collections::BTreeMap::new();
+        let staged = self.run("ls-files", ["--stage", "-z"])?;
+        for entry in staged.split('\0').filter(|e| !e.is_empty()) {
+            // "<mode> <oid> <stage>\t<path>"
+            let Some((meta, path)) = entry.split_once('\t') else {
+                continue;
+            };
+            if let Some(oid) = meta.split(' ').nth(1) {
+                oids.insert(path.to_string(), oid.to_string());
+            }
+        }
+
+        let mut dirty: Vec<String> = Vec::new();
+        for entry in self.status_entries()? {
+            let worktree = entry.code.chars().nth(1).unwrap_or(' ');
+            if worktree == 'D' || entry.code.starts_with('D') {
+                oids.remove(&entry.path);
+            } else if worktree != ' ' || entry.code == "??" {
+                dirty.push(entry.path);
+            }
+        }
+        // Only regular files that exist can be hashed.
+        dirty.retain(|p| !p.contains('\n') && self.dir.join(p).is_file());
+        if !dirty.is_empty() {
+            for (path, oid) in dirty.iter().zip(self.hash_objects(&dirty)?) {
+                oids.insert(path.clone(), oid);
+            }
+        }
+        oids.retain(|path, _| self.dir.join(path).is_file());
+        Ok(oids)
+    }
+
+    /// `git hash-object --stdin-paths`: OIDs for files, in order.
+    fn hash_objects(&self, paths: &[String]) -> Result<Vec<String>, GitError> {
+        use std::io::Write as _;
+        let mut child = self
+            .command()
+            .args(["hash-object", "--stdin-paths"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .map_err(GitError::NotInstalled)?;
+        if let Some(mut stdin) = child.stdin.take() {
+            let list: String = paths.iter().map(|p| format!("{p}\n")).collect();
+            stdin.write_all(list.as_bytes()).map_err(GitError::Io)?;
+        }
+        let output = child.wait_with_output().map_err(GitError::Io)?;
+        let out = check("hash-object", output)?;
+        Ok(out.lines().map(str::to_string).collect())
     }
 
     /// Add a remote.
