@@ -25,7 +25,18 @@ This is the **single source of truth** for the `fjord` command line. [`SPEC.md`]
 | `-h`, `--help` | Help for any command |
 | `--version` | Print the Fjord version |
 
-### 1.2 Exit Codes
+### 1.2 Environment
+| Variable | Meaning |
+| :--- | :--- |
+| `FJORD_VAULT` | Same as `--vault` |
+| `FJORD_LOCK_WAIT_MS` | How long a writing command waits for another Fjord process to finish before giving up with exit code 4 (default 10000) |
+
+### 1.3 Writing to a Vault
+* Only one Fjord process writes to a vault at a time. Writing commands hold an OS lock on `.fjord/lock`, which is released automatically when the process ends, so a crash never leaves the vault locked.
+* Every writing command ends in exactly one Git commit containing only the files it wrote. Anything you have staged yourself is left staged and out of Fjord's commit.
+* If the commit fails, the files the command wrote are removed, so the vault is left as it was.
+
+### 1.4 Exit Codes
 | Code | Meaning |
 | :--- | :--- |
 | 0 | Success |
@@ -133,6 +144,7 @@ fjord capture <file|->... [--text <note>] [--client <name>] [--sensitivity <leve
 Add one or more files (or standard input with `-`, or a quick note with `--text`) to `<raw>/<client>/`. Raw files are write-once. Spec: §6.4.
 
 * Each capture is stored as `<YYYYMMDDTHHMMSSZ>-<device_id>[-<slug>].<ext>` with a `.meta.json` sidecar. The slug comes from the original file name; `--text` notes are `.md`, standard input is `.txt` (or `.bin` if it is not text).
+* The capture is saved as one commit, `fjord: capture <n> item(s)`.
 * Names are claimed without ever overwriting: if a name is taken (e.g. two captures in the same second), `-2`, `-3`, … is added.
 * Every input is checked first (it exists, is a file, fits `raw.max_file_mb`, valid flags); if one fails, nothing is written. Files matching `.fjordignore` are skipped with a note.
 * The sidecar records the sensitivity: `--sensitivity`, or `encryption.capture_default_sensitivity` when not given.

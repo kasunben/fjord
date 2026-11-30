@@ -303,3 +303,120 @@ fn fjord_vault_env_is_used() {
     assert!(out.status.success(), "{}", stderr(&out));
     assert_eq!(raw_files(&vault, "cli").len(), 1);
 }
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .expect("run git");
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap()
+}
+
+#[test]
+fn each_capture_is_one_commit_and_leaves_a_clean_tree() {
+    let (_tmp, vault) = vault();
+    let out = fjord(&["--vault", v(&vault), "capture", "--text", "hello"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(git(&vault, &["rev-list", "--count", "HEAD"]).trim(), "2");
+    assert_eq!(
+        git(&vault, &["log", "-1", "--format=%s"]).trim(),
+        "fjord: capture 1 item"
+    );
+    let files = git(&vault, &["show", "--name-only", "--format=", "HEAD"]);
+    assert_eq!(files.lines().count(), 2, "raw file and sidecar: {files}");
+    assert_eq!(git(&vault, &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn concurrent_captures_each_commit() {
+    let (_tmp, vault) = vault();
+    let children: Vec<_> = (0..8)
+        .map(|i| {
+            fjord_cmd(&["--vault", v(&vault), "capture", "--text", &format!("c{i}")])
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    for child in children {
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "{}", stderr(&out));
+    }
+    assert_eq!(git(&vault, &["rev-list", "--count", "HEAD"]).trim(), "9");
+    assert_eq!(git(&vault, &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn held_lock_fails_with_exit_code_4_and_writes_nothing() {
+    let (_tmp, vault) = vault();
+    let _held = fjord_git::VaultLock::acquire(&vault, std::time::Duration::ZERO).unwrap();
+    let out = fjord_cmd(&["--vault", v(&vault), "capture", "--text", "x"])
+        .env("FJORD_LOCK_WAIT_MS", "200")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
+    assert!(stderr(&out).contains("busy"));
+    assert!(raw_files(&vault, "cli").is_empty());
+}
+
+#[test]
+fn waiting_capture_proceeds_when_the_lock_is_released() {
+    let (_tmp, vault) = vault();
+    let held = fjord_git::VaultLock::acquire(&vault, std::time::Duration::ZERO).unwrap();
+    let child = fjord_cmd(&["--vault", v(&vault), "capture", "--text", "later"])
+        .env("FJORD_LOCK_WAIT_MS", "5000")
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(
+        raw_files(&vault, "cli").is_empty(),
+        "must wait for the lock"
+    );
+    drop(held);
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(raw_files(&vault, "cli").len(), 1);
+}
+
+#[test]
+fn git_failure_rolls_everything_back() {
+    let (_tmp, vault) = vault();
+    let index_lock = vault.join(".git/index.lock");
+    fs::write(&index_lock, "").unwrap();
+    let out = fjord(&["--vault", v(&vault), "capture", "--text", "x"]);
+    fs::remove_file(&index_lock).unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        stderr(&out).contains("nothing was kept"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(raw_files(&vault, "cli").is_empty());
+    assert_eq!(git(&vault, &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn a_persons_staged_changes_are_not_swept_into_the_commit() {
+    let (_tmp, vault) = vault();
+    fs::write(vault.join("wiki/draft.md"), "my draft").unwrap();
+    git(&vault, &["add", "wiki/draft.md"]);
+    let out = fjord(&["--vault", v(&vault), "capture", "--text", "x"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let committed = git(&vault, &["show", "--name-only", "--format=", "HEAD"]);
+    assert!(!committed.contains("draft.md"), "{committed}");
+    assert_eq!(
+        git(&vault, &["diff", "--cached", "--name-only"]).trim(),
+        "wiki/draft.md"
+    );
+}

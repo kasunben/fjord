@@ -4,6 +4,10 @@
 //! element through [`std::process::Command::args`]; nothing is ever run
 //! through a shell (`AGENTS.md` invariant 5).
 
+mod lock;
+
+pub use lock::{DEFAULT_WAIT, LOCK_FILE, LockError, VaultLock};
+
 use std::{
     ffi::OsStr,
     fmt,
@@ -126,20 +130,32 @@ impl Git {
         })
     }
 
-    /// Commit staged changes. When the user has no Git identity, this one
-    /// commit is authored as [`FALLBACK_NAME`] <[`FALLBACK_EMAIL`]>.
-    pub fn commit(&self, message: &str) -> Result<(), GitError> {
-        let mut command = self.command();
-        if !self.has_identity() {
-            command
-                .arg("-c")
-                .arg(format!("user.name={FALLBACK_NAME}"))
-                .arg("-c")
-                .arg(format!("user.email={FALLBACK_EMAIL}"));
-        }
-        command.args(["commit", "--quiet", "-m", message]);
+    /// Stage `paths` and commit exactly those paths, leaving anything else
+    /// a person has staged untouched (`git commit -- <paths>`).
+    pub fn commit_paths<S: AsRef<str>>(&self, paths: &[S], message: &str) -> Result<(), GitError> {
+        let paths: Vec<&str> = paths.iter().map(AsRef::as_ref).collect();
+        self.add(&paths)?;
+        let mut command = self.commit_command();
+        command
+            .args(["commit", "--quiet", "-m", message, "--"])
+            .args(&paths);
         let output = command.output().map_err(GitError::NotInstalled)?;
         check("commit", output).map(drop)
+    }
+
+    /// Unstage `paths` (used to roll back a failed operation).
+    pub fn unstage<S: AsRef<str>>(&self, paths: &[S]) -> Result<(), GitError> {
+        let mut args = vec!["--quiet", "--"];
+        args.extend(paths.iter().map(AsRef::as_ref));
+        self.run("reset", args).map(drop)
+    }
+
+    /// The current commit id, abbreviated.
+    pub fn head_short(&self) -> Result<String, GitError> {
+        Ok(self
+            .run("rev-parse", ["--short", "HEAD"])?
+            .trim()
+            .to_string())
     }
 
     /// Add a remote.
@@ -160,6 +176,20 @@ impl Git {
             .output()
             .map_err(GitError::NotInstalled)?;
         check(subcommand, output)
+    }
+
+    /// A `git` command that authors commits as [`FALLBACK_NAME`] when the
+    /// user has no Git identity.
+    fn commit_command(&self) -> Command {
+        let mut command = self.command();
+        if !self.has_identity() {
+            command
+                .arg("-c")
+                .arg(format!("user.name={FALLBACK_NAME}"))
+                .arg("-c")
+                .arg(format!("user.email={FALLBACK_EMAIL}"));
+        }
+        command
     }
 
     fn command(&self) -> Command {

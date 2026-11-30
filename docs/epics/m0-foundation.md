@@ -29,7 +29,7 @@
 * **Deliverables:** `fjord capture <file|->` writing `<raw>/<client>/<timestamp>-<device_id>[-<slug>].<ext>` plus sidecar; `raw.max_file_mb` enforcement; `.fjordignore` respected.
 * **Done when:** concurrent captures never collide and raw files are never overwritten.
 
-#### 0.6 — Local Git commits and single-writer lock
+#### ✅ 0.6 — Local Git commits and single-writer lock
 * **Spec:** §2 invariant 2, §10.2
 * **Deliverables:** commit-per-operation in `fjord-git`; `.fjord/lock` handling.
 * **Done when:** a second writer waits or fails cleanly while the lock is held.

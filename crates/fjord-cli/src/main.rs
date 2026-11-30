@@ -10,8 +10,20 @@ use std::{path::PathBuf, process::ExitCode};
 
 use clap::{Parser, Subcommand};
 
-/// Exit code for usage errors (`docs/CLI.md` §1.2).
+/// Exit code for usage errors (`docs/CLI.md` §1.4).
 pub const EXIT_USAGE: u8 = 2;
+
+/// Exit code when another Fjord process holds the vault lock.
+pub const EXIT_LOCKED: u8 = 4;
+
+/// How long to wait for the vault lock: `FJORD_LOCK_WAIT_MS`, or 10 s.
+pub fn lock_wait() -> std::time::Duration {
+    std::env::var("FJORD_LOCK_WAIT_MS")
+        .ok()
+        .and_then(|ms| ms.parse().ok())
+        .map(std::time::Duration::from_millis)
+        .unwrap_or(fjord_git::DEFAULT_WAIT)
+}
 
 /// Local-first, Git-versioned, privacy-gated personal knowledge.
 #[derive(Debug, Parser)]
@@ -81,6 +93,11 @@ fn main() -> ExitCode {
             eprintln!("error: {err:#}");
             if err.downcast_ref::<UsageError>().is_some() {
                 ExitCode::from(EXIT_USAGE)
+            } else if matches!(
+                err.downcast_ref::<fjord_git::LockError>(),
+                Some(fjord_git::LockError::Held { .. })
+            ) {
+                ExitCode::from(EXIT_LOCKED)
             } else {
                 ExitCode::FAILURE
             }

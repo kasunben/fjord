@@ -19,8 +19,7 @@ fn init_add_commit_without_identity_uses_fallback() {
     assert!(!git.has_identity());
 
     fs::write(dir.path().join("a.txt"), "hello\n").unwrap();
-    git.add(["a.txt"]).unwrap();
-    git.commit("first").unwrap();
+    git.commit_paths(&["a.txt"], "first").unwrap();
 
     let author = git.run("log", ["-1", "--format=%ae %s"]).unwrap();
     assert_eq!(author.trim(), format!("{FALLBACK_EMAIL} first"));
@@ -39,8 +38,7 @@ fn commit_uses_configured_identity() {
     assert!(git.has_identity());
 
     fs::write(dir.path().join("a.txt"), "hello\n").unwrap();
-    git.add(["a.txt"]).unwrap();
-    git.commit("first").unwrap();
+    git.commit_paths(&["a.txt"], "first").unwrap();
     let author = git.run("log", ["-1", "--format=%ae"]).unwrap();
     assert_eq!(author.trim(), "test@example.com");
 }

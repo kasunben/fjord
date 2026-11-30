@@ -20,6 +20,8 @@ use fjord_core::{
     zone::Zone,
 };
 
+use fjord_git::{Git, VaultLock};
+
 use crate::{Globals, UsageError, ids, vault::Vault};
 
 /// Most attempts to find a free file name in one second.
@@ -158,6 +160,18 @@ pub fn run(args: CaptureArgs, globals: Globals) -> Result<()> {
         });
     }
 
+    if items.is_empty() {
+        if !globals.quiet {
+            for path in &skipped {
+                println!("Skipped {path} (matches .fjordignore)");
+            }
+        }
+        return Ok(());
+    }
+
+    // One writer at a time: hold the vault lock while naming, writing and
+    // committing.
+    let _lock = VaultLock::acquire(&vault.root, crate::lock_wait())?;
     let now_ms = ids::now_ms()?;
     let now_secs = now_ms / 1000;
     let target = vault.root.join(&client_dir);
@@ -165,6 +179,7 @@ pub fn run(args: CaptureArgs, globals: Globals) -> Result<()> {
 
     let mut written: Vec<PathBuf> = Vec::new();
     let mut captured = Vec::new();
+    let mut paths: Vec<String> = Vec::new();
     for item in &items {
         let sidecar = RawSidecar {
             id: ids::new_ulid(now_ms)?,
@@ -177,7 +192,12 @@ pub fn run(args: CaptureArgs, globals: Globals) -> Result<()> {
             tags: args.tags.clone(),
         };
         match write_item(&target, item, &sidecar, now_secs, &device_id, &mut written) {
-            Ok(name) => captured.push((item.label.clone(), format!("{client_dir}/{name}"))),
+            Ok(name) => {
+                let stored = format!("{client_dir}/{name}");
+                paths.push(sidecar_path(&stored));
+                paths.push(stored.clone());
+                captured.push((item.label.clone(), stored));
+            }
             Err(err) => {
                 for path in written.iter().rev() {
                     let _ = fs::remove_file(path);
@@ -187,15 +207,27 @@ pub fn run(args: CaptureArgs, globals: Globals) -> Result<()> {
         }
     }
 
+    let git = Git::at(&vault.root);
+    let message = match captured.len() {
+        1 => "fjord: capture 1 item".to_string(),
+        n => format!("fjord: capture {n} items"),
+    };
+    if let Err(err) = git.commit_paths(&paths, &message) {
+        let _ = git.unstage(&paths);
+        for path in written.iter().rev() {
+            let _ = fs::remove_file(path);
+        }
+        return Err(
+            anyhow::Error::new(err).context("could not save the capture to Git; nothing was kept")
+        );
+    }
+
     if !globals.quiet {
         for path in &skipped {
             println!("Skipped {path} (matches .fjordignore)");
         }
         for (label, path) in &captured {
             println!("Captured {label} → {path}");
-        }
-        if !captured.is_empty() {
-            println!("(not yet committed to Git)");
         }
     }
     Ok(())
