@@ -21,6 +21,7 @@ Fjord stores your personal knowledge base as plain, human-readable files in a lo
 .
 ├── crates/                 # Rust workspace crates (core, cli, mcp, wasm)
 ├── docs/
+│   ├── CLI.md              # Single reference for every fjord command
 │   ├── ROADMAP.md          # Milestones, task IDs, and status
 │   ├── epics/              # Per-milestone task blocks
 │   ├── development-workflow.md  # Trunk model, branching, and inner-loop checks

@@ -1,9 +1,10 @@
 # FJORD — Technical Specification
 
-> **Spec Version:** 0.1.0
-> **Status:** Draft. Becomes `1.0.0` once the baseline is agreed and the §15 CLI review is done.
+> **Spec Version:** 0.1.1
+> **Status:** Draft. Becomes `1.0.0` once the baseline is agreed.
 > **Target Audience:** Human engineers and autonomous coding agents
 > **Delivery Plan:** [`docs/ROADMAP.md`](docs/ROADMAP.md) and [`docs/epics/`](docs/epics/)
+> **CLI Reference:** [`docs/CLI.md`](docs/CLI.md)
 
 ---
 
@@ -481,38 +482,19 @@ The MVP (milestones M0–M1) ships `fjord serve --stdio` and a localhost HTTP en
 
 ---
 
-## 15. CLI Command Surface (`fjord`) — PROVISIONAL
+## 15. CLI Command Surface (`fjord`)
 
-> The command list below is a draft. It must be reviewed and finalised before implementation of the affected milestones.
+The full command reference (conventions, global options, exit codes, every command and flag, and the milestone that delivers it) lives in **[`docs/CLI.md`](docs/CLI.md)**, the single source of truth for the CLI.
 
-```bash
-# Vault lifecycle
-fjord init [path] [--encrypt] [--raw-dir <name>] [--out-dir <name>] [--remote <git-url>]
-fjord clone <git-url> [path]
-fjord status
-fjord log
-
-# Capture and curation
-fjord capture <file|-> [--client <name>] [--sensitivity <level>] [--tag <tag>]...
-fjord digest [--once | --watch] [--provider <name>]
-
-# Server
-fjord serve [--stdio | --http 127.0.0.1:8742]
-
-# Devices, apps and recovery
-fjord device pair | approve <code> | list | remove <device_id>
-fjord app connect <name> --preset <preset> [--expires <duration>]   # creates a static token
-fjord app list | revoke <name>
-fjord key rotate [--reencrypt]
-fjord recover
-
-# Backups
-fjord backup add <folder|rclone> ...
-fjord backup run [--target <name>] | list | verify [--target <name>] | restore --target <name> <path>
-
-# Privacy
-fjord audit-pii [--zone raw|wiki|out]
-```
+Summary by area:
+* **Vault:** `init`, `status`, `log`, `config`, `doctor`
+* **Notes:** `capture`, `search`, `read`, `index rebuild` (`forget` later)
+* **Server:** `serve`, `service`
+* **Sync & devices:** `sync`, `join`, `device approve|list|remove`, `key rotate` (advanced)
+* **Curator:** `digest`, `review`
+* **Apps & access:** `app connect|list|remove`, `access log`
+* **Privacy:** `privacy scan`, `privacy words`
+* **Backups:** `backup add|run|list|verify|restore|remove`
 
 ---
 
@@ -541,3 +523,4 @@ Before a milestone is marked complete, automated tests MUST verify the criteria 
 | Version | Date | Change |
 | :--- | :--- | :--- |
 | 0.1.0 | 2026-11-30 | Rebaseline after review: zones with configurable folders; plaintext working tree with AES-SIV/`age` Git encryption; per-sensitivity data keys, pairing and recovery kit; presets and scopes replace trust tiers; OAuth and audit for remote access; SQLCipher index with blob-OID change detection; digest ledger and review branch; folder/rclone backups with restore; expanded MCP tools; threat model, glossary, non-goals and platforms; roadmap moved to `docs/ROADMAP.md`. |
+| 0.1.1 | 2026-11-30 | CLI review settled; command reference moved to `docs/CLI.md`; `fjord service` added to the MVP. |

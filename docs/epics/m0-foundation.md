@@ -15,8 +15,8 @@
 * **Done when:** valid and invalid fixtures are accepted and rejected; zone folder names default to `raw`, `wiki`, `out`.
 
 #### 0.3 — `fjord init` with configurable zone folders
-* **Spec:** §6.1, §6.2, §15
-* **Deliverables:** `fjord init [path] [--raw-dir] [--out-dir]` creating the layout, `fjord.json`, `.gitignore`, `.fjordignore`, a `device_id`, and the first commit.
+* **Spec:** §6.1, §6.2; [`CLI.md`](../CLI.md) §3
+* **Deliverables:** `fjord init [path] [--raw-dir] [--out-dir]` (interactive, with flags for every answer) creating the layout, `fjord.json`, `.gitignore`, `.fjordignore`, a `device_id`, and the first commit.
 * **Done when:** `fjord init --raw-dir stdin --out-dir stdout` produces a vault using those folders.
 
 #### 0.4 — Note format
@@ -34,7 +34,17 @@
 * **Deliverables:** commit-per-operation in `fjord-git`; `.fjord/lock` handling.
 * **Done when:** a second writer waits or fails cleanly while the lock is held.
 
-#### 0.7 — `fjord status`
-* **Spec:** §10.3, §15
-* **Deliverables:** counts per zone, uncommitted and unpushed changes.
-* **Done when:** output matches a fixture vault.
+#### 0.7 — `fjord status` and `fjord log`
+* **Spec:** §10.3; [`CLI.md`](../CLI.md) §3
+* **Deliverables:** counts per zone, uncommitted and unpushed changes; history listing; `--json` output; global options and exit codes from CLI.md §1.
+* **Done when:** output matches a fixture vault in both text and JSON form.
+
+#### 0.8 — `fjord config get|set`
+* **Spec:** §6.3; [`CLI.md`](../CLI.md) §3
+* **Deliverables:** dot-path get/set on `fjord.json` with schema validation and a commit per change.
+* **Done when:** invalid values are rejected with exit code 2 and the file is unchanged.
+
+#### 0.9 — `fjord doctor` (baseline)
+* **Spec:** [`CLI.md`](../CLI.md) §3
+* **Deliverables:** checks for Git availability, vault layout, `fjord.json` validity and lock state, with plain-language fixes.
+* **Done when:** each failing check in a broken fixture vault is reported with a fix.

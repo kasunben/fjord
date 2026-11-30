@@ -1,0 +1,330 @@
+# Fjord — CLI Reference
+
+This is the **single source of truth** for the `fjord` command line. [`SPEC.md`](../SPEC.md) §15 points here instead of repeating it. Any change to a command, flag, exit code or output shape MUST update this file in the same PR.
+
+**Milestone** says when a command ships (see [`ROADMAP.md`](ROADMAP.md)). Commands marked *Later* are planned but not scheduled.
+
+---
+
+## 1. Conventions
+
+* **Same actions as the apps.** Every app action ("Add a device", "Connect an app", "Recover") is the same `fjord-core` operation as a CLI command, using the same words.
+* **Noun, then verb.** `fjord device approve`, `fjord backup run`. Everyday shortcuts are top-level: `capture`, `search`, `read`, `status`, `sync`.
+* **Vault discovery.** Fjord searches upward from the current folder for `fjord.json`, like Git. Override with `--vault <path>` or the `FJORD_VAULT` environment variable.
+* **Interactive by default.** Commands that need decisions ask plain-language questions. Every answer can also be given as a flag.
+* **Plain zone names.** `raw`, `wiki` and `out` always mean the logical zones, whatever their folders are called.
+
+### 1.1 Global Options
+| Option | Meaning |
+| :--- | :--- |
+| `--vault <path>` | Use this vault instead of discovering one |
+| `--json` | Machine-readable output (read-style commands) |
+| `--yes` | Accept confirmations; never prompt |
+| `-q`, `--quiet` | Print only errors |
+| `-v`, `--verbose` | More detail (never prints note contents, tokens or keys) |
+| `-h`, `--help` | Help for any command |
+| `--version` | Print the Fjord version |
+
+### 1.2 Exit Codes
+| Code | Meaning |
+| :--- | :--- |
+| 0 | Success |
+| 1 | General error |
+| 2 | Usage error (bad arguments) |
+| 3 | Conflict (the page changed since it was read, or a merge needs attention) |
+| 4 | Vault locked by another Fjord process |
+| 5 | Not found (also returned when access is not allowed) |
+
+---
+
+## 2. Command Index
+
+| Command | Area | Milestone |
+| :--- | :--- | :--- |
+| [`fjord access log`](#fjord-access-log) | Apps & access | M5 |
+| [`fjord app connect`](#fjord-app-connect) | Apps & access | M5 |
+| [`fjord app list`](#fjord-app-list) | Apps & access | M5 |
+| [`fjord app remove`](#fjord-app-remove) | Apps & access | M5 |
+| [`fjord backup add`](#fjord-backup-add) | Backups | M6 |
+| [`fjord backup list`](#fjord-backup-list) | Backups | M6 |
+| [`fjord backup remove`](#fjord-backup-remove) | Backups | M6 |
+| [`fjord backup restore`](#fjord-backup-restore) | Backups | M6 |
+| [`fjord backup run`](#fjord-backup-run) | Backups | M6 |
+| [`fjord backup verify`](#fjord-backup-verify) | Backups | M6 |
+| [`fjord capture`](#fjord-capture) | Notes | M0 |
+| [`fjord config`](#fjord-config) | Vault | M0 |
+| [`fjord device approve`](#fjord-device-approve) | Devices | M2 |
+| [`fjord device list`](#fjord-device-list) | Devices | M2 |
+| [`fjord device remove`](#fjord-device-remove) | Devices | M2 |
+| [`fjord digest`](#fjord-digest) | Curator | M4 |
+| [`fjord doctor`](#fjord-doctor) | Vault | M0 (extended each milestone) |
+| [`fjord forget`](#fjord-forget) | Notes | Later |
+| [`fjord index rebuild`](#fjord-index-rebuild) | Notes | M1 |
+| [`fjord init`](#fjord-init) | Vault | M0 |
+| [`fjord join`](#fjord-join) | Devices | M2 |
+| [`fjord key rotate`](#fjord-key-rotate) | Devices (advanced) | M2 |
+| [`fjord log`](#fjord-log) | Vault | M0 |
+| [`fjord privacy scan`](#fjord-privacy-scan) | Privacy | M3 |
+| [`fjord privacy words`](#fjord-privacy-words) | Privacy | M3 |
+| [`fjord read`](#fjord-read) | Notes | M1 |
+| [`fjord review`](#fjord-review) | Curator | M4 |
+| [`fjord search`](#fjord-search) | Notes | M1 |
+| [`fjord serve`](#fjord-serve) | Server | M1 (`--expose` M5) |
+| [`fjord service`](#fjord-service) | Server | M1 |
+| [`fjord status`](#fjord-status) | Vault | M0 |
+| [`fjord sync`](#fjord-sync) | Devices | M2 |
+
+---
+
+## 3. Vault
+
+### `fjord init`
+```bash
+fjord init [path] [--raw-dir <name>] [--out-dir <name>] [--encrypt] [--remote <git-url>]
+```
+Create a new vault: folders, `fjord.json`, `.gitignore`, `.fjordignore`, this device's ID, and the first commit. Asks for folder names, whether to encrypt, and (with encryption) shows the recovery kit and asks the user to confirm it. Spec: §6, §7.6.
+
+| Option | Meaning |
+| :--- | :--- |
+| `--raw-dir <name>` | Folder for the raw zone (default `raw`) |
+| `--out-dir <name>` | Folder for the out zone (default `out`) |
+| `--encrypt` | Turn on vault encryption (available from M2) |
+| `--remote <git-url>` | Set the Git remote |
+
+### `fjord status`
+```bash
+fjord status [--json]
+```
+Show counts per zone, uncommitted and unpushed changes, pending raw files, conflicts, and the last backup. Spec: §10.3.
+
+### `fjord log`
+```bash
+fjord log [--limit <n>] [--json]
+```
+Show vault history with real commit messages (decrypted when encryption is on). Spec: §7.8.
+
+### `fjord config`
+```bash
+fjord config get <key>
+fjord config set <key> <value>
+```
+Read or change `fjord.json` with schema validation. Keys use dot paths, e.g. `git.push_idle_seconds`. Spec: §6.3.
+
+### `fjord doctor`
+```bash
+fjord doctor [--json]
+```
+Check Git, Git filters, keychain access, the index, the remote and backups, and say in plain words what to fix. Spec: §5.
+
+---
+
+## 4. Notes
+
+### `fjord capture`
+```bash
+fjord capture <file|->... [--text <note>] [--client <name>] [--sensitivity <level>] [--tag <tag>]...
+```
+Add one or more files (or standard input with `-`, or a quick note with `--text`) to `<raw>/<client>/`. Raw files are write-once. Spec: §6.4.
+
+| Option | Meaning |
+| :--- | :--- |
+| `--text <note>` | Capture a short text note instead of a file |
+| `--client <name>` | Raw subfolder (default `cli`) |
+| `--sensitivity <level>` | `public`, `internal`, `private` or `secret` (default from `encryption.capture_default_sensitivity`) |
+| `--tag <tag>` | Add a tag; repeatable |
+
+### `fjord search`
+```bash
+fjord search <query> [--zone raw|wiki|out] [--tag <tag>] [--limit <n>] [--json]
+```
+Search the vault. Keyword search in M1; semantic and graph search added in M3. Spec: §9.3.
+
+### `fjord read`
+```bash
+fjord read <path|id> [--json]
+```
+Print a note. Binary raw files print their extracted text and metadata. Spec: §6.4.
+
+### `fjord index rebuild`
+```bash
+fjord index rebuild
+```
+Rebuild the local index, e.g. after corruption or an embedding model change. Keyword search stays available during a rebuild. Spec: §9.4.
+
+### `fjord forget`
+*Later.*
+```bash
+fjord forget <path>
+```
+Remove a file from all history: rewrite, force-push and purge the index. Warns that existing backups keep it until they expire. Spec: §10.5.
+
+---
+
+## 5. Server
+
+### `fjord serve`
+```bash
+fjord serve [--stdio | --http [<addr>]] [--expose]
+```
+Start the MCP server. `--stdio` runs with the `owner` preset. `--http` listens on `127.0.0.1:8742` by default; on first run in M1 it creates a static owner token and shows it once. Spec: §8.5, §13.
+
+| Option | Meaning |
+| :--- | :--- |
+| `--stdio` | Serve over standard input/output (default) |
+| `--http [<addr>]` | Serve Streamable HTTP on a loopback address |
+| `--expose` | Required to listen on a non-loopback address (M5) |
+
+### `fjord service`
+```bash
+fjord service install [--http [<addr>]]
+fjord service uninstall
+fjord service status
+```
+Run Fjord in the background using launchd (macOS) or systemd user services (Linux): the server, and from later milestones scheduled sync, digest and backups. Spec: §1.4.
+
+---
+
+## 6. Sync & Devices
+
+### `fjord sync`
+```bash
+fjord sync
+```
+Pull (rebasing with the merge driver) and push now, instead of waiting for push-on-idle. Spec: §10.3.
+
+### `fjord join`
+```bash
+fjord join <git-url> [path] [--recover]
+```
+Set up this device for an existing vault: clone, create device keys, and send a pairing request. Another device approves it with `fjord device approve`. With `--recover`, the recovery phrase approves instead. Spec: §7.5, §7.6.
+
+### `fjord device approve`
+```bash
+fjord device approve
+```
+List pending pairing requests, show each matching code, and ask for the access level. Spec: §7.5.
+
+### `fjord device list`
+```bash
+fjord device list [--json]
+```
+List devices with their access levels and last activity. Spec: §7.4.
+
+### `fjord device remove`
+```bash
+fjord device remove <name>
+```
+Remove a device and rotate keys for future writes automatically. Spec: §7.7.
+
+### `fjord key rotate`
+*Advanced; hidden from the main help.*
+```bash
+fjord key rotate [--reencrypt]
+```
+Start a new key epoch. `--reencrypt` also re-encrypts current files. Spec: §7.7.
+
+---
+
+## 7. Curator
+
+### `fjord digest`
+```bash
+fjord digest [--dry-run] [--provider <name>] [--watch]
+```
+Process new raw files into wiki pages on a `curator/<run>` review branch. `--dry-run` lists what would be processed. Spec: §11.
+
+### `fjord review`
+```bash
+fjord review list
+fjord review show <run>
+fjord review accept <run>
+fjord review reject <run>
+```
+Inspect and accept or reject a curator run. Spec: §8.4.
+
+---
+
+## 8. Apps & Access
+
+### `fjord app connect`
+```bash
+fjord app connect <name> --preset <preset> [--expires <duration>]
+```
+Create a static token for an app (`assistant`, `reader`, `capture`, …). Shown once. Cloud connectors use OAuth through `fjord serve` instead. Spec: §8.2, §8.5.
+
+### `fjord app list`
+```bash
+fjord app list [--json]
+```
+List connected apps, their presets, expiry and last use.
+
+### `fjord app remove`
+```bash
+fjord app remove <name>
+```
+Revoke an app's token or OAuth grant immediately.
+
+### `fjord access log`
+```bash
+fjord access log [--app <name>] [--since <time>] [--json]
+```
+Show which app called which tool and which paths were returned. No content. Spec: §8.5.
+
+---
+
+## 9. Privacy
+
+### `fjord privacy scan`
+```bash
+fjord privacy scan [--zone raw|wiki|out] [--json]
+```
+Report detected personal data and secrets. Spec: §8.3.
+
+### `fjord privacy words`
+```bash
+fjord privacy words add <word>
+fjord privacy words list
+fjord privacy words remove <word>
+```
+Manage the private word list used for redaction. Stored outside the vault. Spec: §8.3.
+
+---
+
+## 10. Backups
+
+### `fjord backup add`
+```bash
+fjord backup add <name> folder <path> [--schedule <cron>] [--no-encrypt]
+fjord backup add <name> rclone <remote> [--schedule <cron>] [--no-encrypt]
+```
+Add a backup target. `--no-encrypt` is refused when vault encryption is off. Spec: §14.
+
+### `fjord backup run`
+```bash
+fjord backup run [<name>]
+```
+Back up now to one target, or all targets.
+
+### `fjord backup list`
+```bash
+fjord backup list [--json]
+```
+List targets with last run and last verify results.
+
+### `fjord backup verify`
+```bash
+fjord backup verify [<name>]
+```
+Download the latest backup, check its hash and test-decrypt it in memory.
+
+### `fjord backup restore`
+```bash
+fjord backup restore <name> <path>
+```
+Restore a vault from a backup into an empty folder. Asks for the recovery phrase.
+
+### `fjord backup remove`
+```bash
+fjord backup remove <name>
+```
+Remove a backup target from `fjord.json`. Does not delete existing backups.

@@ -162,7 +162,7 @@ cargo check --target wasm32-unknown-unknown -p fjord-core
 
 * **One Logical Change per PR:** Keep diffs focused on a single task or workstream leg.
 * **Draft First:** Agent-created PRs always open as **drafts** (`gh pr create --draft --base develop`) until human review is ready.
-* **Spec & Skill Parity:** Update `SPEC.md` and roadmap/epic docs in the same PR when behavior changes, and keep `.agents/skills/` and `.claude/skills/` byte-identical (`./scripts/check-skills-sync.sh`).
+* **Spec & Skill Parity:** Update `SPEC.md`, `docs/CLI.md` (for CLI changes), and roadmap/epic docs in the same PR when behavior changes, and keep `.agents/skills/` and `.claude/skills/` byte-identical (`./scripts/check-skills-sync.sh`).
 
 ## Proposals, RFCs & ADRs
 

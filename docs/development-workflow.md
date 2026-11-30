@@ -66,7 +66,7 @@ cargo check --target wasm32-unknown-unknown -p fjord-core
 
 ### Phase 4: Documentation & State Closeout (`/fj-update-task-docs`)
 In the same PR, once checks pass:
-1. Update `SPEC.md` if any configuration schema, CLI flag, MCP tool, or security behavior changed.
+1. Update `SPEC.md` if any configuration schema, MCP tool, or security behavior changed, and `docs/CLI.md` if any CLI command, flag, exit code, or output shape changed.
 2. Mark the completed task row `✅` in `docs/ROADMAP.md` and update the heading (`#### ✅ <id> — ...`) in `docs/epics/<file>.md`.
 3. Keep `.agents/skills/` and `.claude/skills/` byte-identical (`./scripts/check-skills-sync.sh`).
 4. Delete `CURRENT_TASK.md` (`rm -f CURRENT_TASK.md`) so transient task state is never committed.
