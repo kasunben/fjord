@@ -59,20 +59,15 @@ pub struct Page<T> {
     pub next_cursor: Option<String>,
 }
 
-/// Cut one page out of `items`.
-pub fn paginate<T>(
-    items: Vec<T>,
-    cursor: Option<&str>,
-    limit: usize,
-) -> Result<Page<T>, ToolError> {
-    let start = decode(cursor)?;
-    let total = items.len();
-    let page: Vec<T> = items.into_iter().skip(start).take(limit).collect();
-    let end = start + page.len();
-    Ok(Page {
-        items: page,
-        next_cursor: (end < total).then(|| encode(end)),
-    })
+/// The page starting at `offset`, built from up to `limit + 1` items
+/// fetched from there: the extra one only shows that more follow.
+pub fn page<T>(mut items: Vec<T>, offset: usize, limit: usize) -> Page<T> {
+    let more = items.len() > limit;
+    items.truncate(limit);
+    Page {
+        items,
+        next_cursor: more.then(|| encode(offset.saturating_add(limit))),
+    }
 }
 
 #[cfg(test)]
@@ -85,10 +80,12 @@ mod tests {
         let mut seen = Vec::new();
         let mut cursor = None;
         loop {
-            let page = paginate(items.clone(), cursor.as_deref(), 20).unwrap();
-            seen.extend(page.items);
-            match page.next_cursor {
-                Some(next) => cursor = Some(next),
+            let offset = decode(cursor.as_deref()).unwrap();
+            let fetched = items.iter().copied().skip(offset).take(21).collect();
+            let next = page(fetched, offset, 20);
+            seen.extend(next.items);
+            match next.next_cursor {
+                Some(more) => cursor = Some(more),
                 None => break,
             }
         }
@@ -111,9 +108,10 @@ mod tests {
 
     #[test]
     fn last_page_has_no_cursor() {
-        let page = paginate(vec![1, 2], None, 20).unwrap();
-        assert_eq!(page.next_cursor, None);
-        let page = paginate(vec![1, 2, 3], Some(&encode(2)), 20).unwrap();
-        assert_eq!(page.items, [3]);
+        assert_eq!(page(vec![1, 2], 0, 20).next_cursor, None);
+        assert_eq!(page(vec![1, 2], 0, 2).next_cursor, None);
+        let full = page(vec![1, 2, 3], 4, 2);
+        assert_eq!(full.items, [1, 2]);
+        assert_eq!(full.next_cursor, Some(encode(6)));
     }
 }

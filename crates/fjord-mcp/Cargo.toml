@@ -16,9 +16,12 @@ serde.workspace = true
 serde_json.workspace = true
 fjord-core.workspace = true
 fjord-git.workspace = true
+fjord-index.workspace = true
 rmcp = { version = "3.12.0", features = ["server", "transport-io", "macros"] }
 schemars = "1"
 tokio = { version = "1.54.1", features = ["rt", "macros", "io-std"] }
 
 [dev-dependencies]
+rmcp = { version = "3.12.0", features = ["client"] }
 tempfile = "3.27.0"
+tokio = { version = "1.54.1", features = ["rt", "macros", "io-util"] }

@@ -8,6 +8,7 @@
 pub mod cursor;
 pub mod error;
 mod server;
+pub mod tools;
 
 use std::path::PathBuf;
 

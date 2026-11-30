@@ -58,6 +58,11 @@ impl ToolError {
         }
     }
 
+    /// An `internal` error.
+    pub fn internal(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::Internal, message)
+    }
+
     /// The generic answer for something missing or not allowed; it never
     /// says which (`SPEC.md` §8.3).
     pub fn not_found(what: &str) -> Self {
@@ -83,17 +88,37 @@ impl std::error::Error for ToolError {}
 impl From<fjord_git::Error> for ToolError {
     fn from(e: fjord_git::Error) -> Self {
         match e {
-            fjord_git::Error::Lock(fjord_git::LockError::Held { .. }) => {
-                Self::new(ErrorCode::Conflict, e.to_string())
-            }
-            other => Self::new(ErrorCode::Internal, other.to_string()),
+            fjord_git::Error::Lock(lock) => lock.into(),
+            other => Self::internal(other.to_string()),
+        }
+    }
+}
+
+impl From<fjord_git::LockError> for ToolError {
+    fn from(e: fjord_git::LockError) -> Self {
+        match e {
+            // Another writer has the vault: worth trying again.
+            fjord_git::LockError::Held { .. } => Self::new(ErrorCode::Conflict, e.to_string()),
+            fjord_git::LockError::Io(_) => Self::internal(e.to_string()),
         }
     }
 }
 
 impl From<fjord_git::VaultError> for ToolError {
     fn from(e: fjord_git::VaultError) -> Self {
-        Self::new(ErrorCode::Internal, e.to_string())
+        Self::internal(e.to_string())
+    }
+}
+
+impl From<fjord_git::GitError> for ToolError {
+    fn from(e: fjord_git::GitError) -> Self {
+        Self::internal(e.to_string())
+    }
+}
+
+impl From<fjord_index::IndexError> for ToolError {
+    fn from(e: fjord_index::IndexError) -> Self {
+        Self::internal(e.to_string())
     }
 }
 
