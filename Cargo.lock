@@ -399,7 +399,6 @@ dependencies = [
  "fjord-git",
  "fjord-mcp",
  "gethostname",
- "getrandom 0.4.3",
  "serde",
  "serde_json",
  "tempfile",
@@ -428,6 +427,7 @@ name = "fjord-git"
 version = "0.0.0"
 dependencies = [
  "fjord-core",
+ "getrandom 0.4.3",
  "serde",
  "tempfile",
 ]

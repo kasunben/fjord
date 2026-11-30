@@ -76,7 +76,7 @@ fn get(key: &str, globals: &Globals) -> Result<()> {
 
 fn set(key: &str, text: &str, globals: &Globals) -> Result<()> {
     let vault = Vault::open(globals.vault.as_deref())?;
-    let _lock = VaultLock::acquire(&vault.root, crate::lock_wait())?;
+    let _lock = VaultLock::acquire(&vault.root, fjord_git::wait_from_env())?;
 
     // Re-read under the lock so a change made meanwhile is not lost.
     let path = vault.root.join(MANIFEST_FILE);

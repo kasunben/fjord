@@ -20,6 +20,15 @@ pub const LOCK_FILE: &str = ".fjord/lock";
 /// How long a writer waits for the lock by default.
 pub const DEFAULT_WAIT: Duration = Duration::from_secs(10);
 
+/// The wait chosen with `FJORD_LOCK_WAIT_MS`, or [`DEFAULT_WAIT`].
+pub fn wait_from_env() -> Duration {
+    std::env::var("FJORD_LOCK_WAIT_MS")
+        .ok()
+        .and_then(|ms| ms.parse().ok())
+        .map(Duration::from_millis)
+        .unwrap_or(DEFAULT_WAIT)
+}
+
 /// How often a waiting writer retries.
 const POLL: Duration = Duration::from_millis(25);
 

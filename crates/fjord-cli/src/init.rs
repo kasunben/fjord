@@ -13,9 +13,9 @@ use fjord_core::{
     vault::{INIT_COMMIT_MESSAGE, InitOptions, InitPlan, plan_init},
     zone::Zone,
 };
-use fjord_git::{Git, VaultLock};
+use fjord_git::{Git, VaultLock, ids};
 
-use crate::{Globals, UsageError, ids, prompt};
+use crate::{Globals, UsageError, prompt};
 
 /// Files that may already be in a folder before `fjord init` runs.
 const TOLERATED_FILES: &[&str] = &[".DS_Store"];
@@ -145,7 +145,7 @@ fn create(root: &Path, plan: &InitPlan, remote: Option<&str>) -> Result<()> {
         fs::create_dir_all(root.join(dir)).with_context(|| format!("cannot create {dir}/"))?;
     }
     // .fjord/ now exists: hold the vault lock until the first commit.
-    let _lock = VaultLock::acquire(root, crate::lock_wait())?;
+    let _lock = VaultLock::acquire(root, fjord_git::wait_from_env())?;
     for file in &plan.files {
         let path = root.join(&file.path);
         let mut handle = OpenOptions::new()

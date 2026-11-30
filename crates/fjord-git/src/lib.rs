@@ -4,11 +4,13 @@
 //! element through [`std::process::Command::args`]; nothing is ever run
 //! through a shell (`AGENTS.md` invariant 5).
 
+pub mod capture;
+pub mod ids;
 mod lock;
 pub mod status;
 pub mod vault;
 
-pub use lock::{DEFAULT_WAIT, LOCK_FILE, LockError, VaultLock};
+pub use lock::{DEFAULT_WAIT, LOCK_FILE, LockError, VaultLock, wait_from_env};
 pub use vault::{Vault, VaultError};
 
 /// An error from a vault operation shared by the CLI and the MCP server.

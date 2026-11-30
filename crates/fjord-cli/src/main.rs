@@ -3,7 +3,6 @@
 mod capture;
 mod config;
 mod doctor;
-mod ids;
 mod init;
 mod log;
 mod prompt;
@@ -22,15 +21,6 @@ pub const EXIT_LOCKED: u8 = 4;
 
 /// Exit code when something asked for does not exist.
 pub const EXIT_NOT_FOUND: u8 = 5;
-
-/// How long to wait for the vault lock: `FJORD_LOCK_WAIT_MS`, or 10 s.
-pub fn lock_wait() -> std::time::Duration {
-    std::env::var("FJORD_LOCK_WAIT_MS")
-        .ok()
-        .and_then(|ms| ms.parse().ok())
-        .map(std::time::Duration::from_millis)
-        .unwrap_or(fjord_git::DEFAULT_WAIT)
-}
 
 /// Local-first, Git-versioned, privacy-gated personal knowledge.
 #[derive(Debug, Parser)]

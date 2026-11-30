@@ -1,33 +1,25 @@
 //! `fjord capture` (`docs/CLI.md` §4, `SPEC.md` §6.4).
 
 use std::{
-    fs::{self, File, OpenOptions},
-    io::{self, Read, Write},
-    path::{Path, PathBuf},
+    fs,
+    io::{self, Read},
+    path::PathBuf,
 };
 
 use anyhow::{Context, Result, bail};
 use clap::Args;
 use fjord_core::{
     access::Sensitivity,
-    capture::{
-        BINARY_EXT, CLI_CLIENT, STDIN_TEXT_EXT, TEXT_NOTE_EXT, extension_of, raw_file_name, slug_of,
-    },
+    capture::{BINARY_EXT, CLI_CLIENT, STDIN_TEXT_EXT, TEXT_NOTE_EXT},
     id::is_slug,
     note::is_tag,
-    sidecar::{RawSidecar, sidecar_path},
-    time::Timestamp,
-    zone::Zone,
+};
+use fjord_git::{
+    Git, Vault,
+    capture::{self, CaptureError, Item, Request, Source},
 };
 
-use fjord_git::{Git, VaultLock};
-
-use fjord_git::Vault;
-
-use crate::{Globals, UsageError, ids};
-
-/// Most attempts to find a free file name in one second.
-const MAX_ATTEMPTS: u32 = 10_000;
+use crate::{Globals, UsageError};
 
 /// Arguments for `fjord capture`.
 #[derive(Debug, Args)]
@@ -50,22 +42,6 @@ pub struct CaptureArgs {
     /// Add a tag; repeatable.
     #[arg(long = "tag", value_name = "TAG")]
     tags: Vec<String>,
-}
-
-/// Where a capture's bytes come from.
-enum Source {
-    File(PathBuf),
-    Bytes(Vec<u8>),
-}
-
-/// One validated item waiting to be written.
-struct Item {
-    source: Source,
-    /// What to call it in messages.
-    label: String,
-    original_name: Option<String>,
-    slug: Option<String>,
-    ext: String,
 }
 
 /// Run `fjord capture`.
@@ -101,15 +77,12 @@ pub fn run(args: CaptureArgs, globals: Globals) -> Result<()> {
     }
 
     let vault = Vault::open(globals.vault.as_deref())?;
-    let device_id = vault.device_id()?;
+    // Fail early when this device is not set up for the vault.
+    vault.device_id()?;
     let rules = vault.ignore_rules()?;
     let max_mb = vault.manifest.raw.max_file_mb;
     let max_bytes = u64::from(max_mb) * 1024 * 1024;
-    let raw_dir = vault.zone_dir(Zone::Raw);
-    let client_dir = format!("{raw_dir}/{}", args.client);
-    if rules.is_ignored(&client_dir, true) {
-        bail!("{client_dir}/ is excluded by .fjordignore, so nothing can be captured there");
-    }
+    capture::client_dir(&vault, &rules, &args.client)?;
 
     // Check everything before writing anything.
     let mut items = Vec::new();
@@ -141,95 +114,43 @@ pub fn run(args: CaptureArgs, globals: Globals) -> Result<()> {
             skipped.push(input.display().to_string());
             continue;
         }
-        items.push(Item {
-            source: Source::File(input.clone()),
-            label: input.display().to_string(),
-            ext: extension_of(&name).unwrap_or_else(|| BINARY_EXT.into()),
-            slug: slug_of(&name),
-            original_name: Some(name),
-        });
+        items.push(Item::named(
+            Source::File(input.clone()),
+            input.display().to_string(),
+            name,
+        ));
     }
     if let Some(text) = &args.text {
         if text.len() as u64 > max_bytes {
             bail!("--text is larger than the {max_mb} MB limit");
         }
-        items.push(Item {
-            source: Source::Bytes(text.as_bytes().to_vec()),
-            label: "--text note".into(),
-            original_name: None,
-            slug: None,
-            ext: TEXT_NOTE_EXT.into(),
-        });
+        items.push(Item::unnamed(
+            text.as_bytes().to_vec(),
+            "--text note",
+            TEXT_NOTE_EXT,
+        ));
     }
 
-    if items.is_empty() {
-        if !globals.quiet {
-            for path in &skipped {
-                println!("Skipped {path} (matches .fjordignore)");
-            }
-        }
-        return Ok(());
-    }
-
-    // One writer at a time: hold the vault lock while naming, writing and
-    // committing.
-    let _lock = VaultLock::acquire(&vault.root, crate::lock_wait())?;
-    let now_ms = ids::now_ms()?;
-    let now_secs = now_ms / 1000;
-    let target = vault.root.join(&client_dir);
-    fs::create_dir_all(&target).with_context(|| format!("cannot create {client_dir}/"))?;
-
-    let mut written: Vec<PathBuf> = Vec::new();
-    let mut captured = Vec::new();
-    let mut paths: Vec<String> = Vec::new();
-    for item in &items {
-        let sidecar = RawSidecar {
-            id: ids::new_ulid(now_ms)?,
-            client: args.client.clone(),
-            device_id: device_id.clone(),
-            captured_at: Timestamp::from_unix_seconds(now_secs),
-            original_name: item.original_name.clone(),
-            sensitivity: sensitivity
-                .or(Some(vault.manifest.encryption.capture_default_sensitivity)),
-            tags: args.tags.clone(),
-        };
-        match write_item(&target, item, &sidecar, now_secs, &device_id, &mut written) {
-            Ok(name) => {
-                let stored = format!("{client_dir}/{name}");
-                paths.push(sidecar_path(&stored));
-                paths.push(stored.clone());
-                captured.push((item.label.clone(), stored));
-            }
-            Err(err) => {
-                for path in written.iter().rev() {
-                    let _ = fs::remove_file(path);
-                }
-                return Err(err.context(format!("could not capture {}", item.label)));
-            }
-        }
-    }
-
-    let git = Git::at(&vault.root);
-    let message = match captured.len() {
-        1 => "fjord: capture 1 item".to_string(),
-        n => format!("fjord: capture {n} items"),
+    let request = Request {
+        client: &args.client,
+        sensitivity,
+        tags: &args.tags,
+        lock_wait: fjord_git::wait_from_env(),
     };
-    if let Err(err) = git.commit_paths(&paths, &message) {
-        let _ = git.unstage(&paths);
-        for path in written.iter().rev() {
-            let _ = fs::remove_file(path);
-        }
-        return Err(
-            anyhow::Error::new(err).context("could not save the capture to Git; nothing was kept")
-        );
-    }
+    let stored = capture::capture(&vault, &Git::at(&vault.root), &request, &items).map_err(
+        // The lock error keeps its own type so it exits with code 4.
+        |err| match err {
+            CaptureError::Lock(e) => anyhow::Error::new(e),
+            other => anyhow::Error::new(other),
+        },
+    )?;
 
     if !globals.quiet {
         for path in &skipped {
             println!("Skipped {path} (matches .fjordignore)");
         }
-        for (label, path) in &captured {
-            println!("Captured {label} → {path}");
+        for (item, stored) in items.iter().zip(&stored) {
+            println!("Captured {} → {}", item.label, stored.path);
         }
     }
     Ok(())
@@ -250,73 +171,5 @@ fn stdin_item(max_bytes: u64, max_mb: u32) -> Result<Item> {
     } else {
         BINARY_EXT
     };
-    Ok(Item {
-        source: Source::Bytes(bytes),
-        label: "standard input".into(),
-        original_name: None,
-        slug: None,
-        ext: ext.into(),
-    })
-}
-
-/// Claim a free name with `create_new` (so nothing is ever overwritten),
-/// then write the file and its sidecar. Returns the stored file name.
-fn write_item(
-    dir: &Path,
-    item: &Item,
-    sidecar: &RawSidecar,
-    now_secs: u64,
-    device_id: &str,
-    written: &mut Vec<PathBuf>,
-) -> Result<String> {
-    for attempt in 1..=MAX_ATTEMPTS {
-        let name = raw_file_name(
-            now_secs,
-            device_id,
-            item.slug.as_deref(),
-            &item.ext,
-            attempt,
-        );
-        let raw_path = dir.join(&name);
-        let mut raw = match create_new(&raw_path) {
-            Ok(file) => file,
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e).with_context(|| format!("cannot create {name}")),
-        };
-        written.push(raw_path.clone());
-
-        let meta_path = dir.join(sidecar_path(&name));
-        let mut meta = match create_new(&meta_path) {
-            Ok(file) => file,
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                // A stray sidecar holds this name; give it up and try the next.
-                drop(raw);
-                let _ = fs::remove_file(&raw_path);
-                written.pop();
-                continue;
-            }
-            Err(e) => return Err(e).with_context(|| format!("cannot create {name}.meta.json")),
-        };
-        written.push(meta_path);
-
-        match &item.source {
-            Source::File(path) => {
-                let mut src =
-                    File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
-                io::copy(&mut src, &mut raw)
-                    .with_context(|| format!("cannot copy {}", path.display()))?;
-            }
-            Source::Bytes(bytes) => raw.write_all(bytes).context("cannot write the capture")?,
-        }
-        raw.sync_all().context("cannot save the capture")?;
-        meta.write_all(sidecar.to_json_pretty().as_bytes())
-            .context("cannot write the sidecar")?;
-        meta.sync_all().context("cannot save the sidecar")?;
-        return Ok(name);
-    }
-    bail!("no free file name after {MAX_ATTEMPTS} attempts")
-}
-
-fn create_new(path: &Path) -> io::Result<File> {
-    OpenOptions::new().write(true).create_new(true).open(path)
+    Ok(Item::unnamed(bytes, "standard input", ext))
 }
