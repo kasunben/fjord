@@ -6,7 +6,7 @@ use std::{fs, io, path::Path};
 /// Why a vault-relative path cannot be used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PathProblem {
-    /// Empty, absolute, or has `.`, `..`, `\\` or control characters.
+    /// Empty, absolute, or has `.`, `..` or control characters.
     Malformed,
     /// A component is a symlink.
     Symlink,
@@ -32,10 +32,9 @@ impl PathProblem {
 }
 
 /// Whether `rel` is `/`-separated, relative, and free of `.`, `..`, empty
-/// parts, backslashes and control characters.
+/// parts and control characters.
 pub fn is_plain_relative(rel: &str) -> bool {
-    !rel.contains('\\')
-        && !rel.chars().any(char::is_control)
+    !rel.chars().any(char::is_control)
         && rel
             .split('/')
             .all(|part| !part.is_empty() && part != "." && part != "..")
@@ -70,6 +69,17 @@ pub fn is_plain_file(root: &Path, rel: &str) -> bool {
 /// exists is a real folder (or, last, a regular file) spelled the same way.
 /// Returns whether the file exists.
 pub fn check_target(root: &Path, rel: &str) -> Result<bool, PathProblem> {
+    check(root, rel, false)
+}
+
+/// Check that files may be created in the folder `rel`: every part that
+/// already exists is a real folder spelled the same way.
+pub fn check_folder(root: &Path, rel: &str) -> Result<(), PathProblem> {
+    check(root, rel, true).map(drop)
+}
+
+/// Walk `rel` as far as it exists. Returns whether all of it does.
+fn check(root: &Path, rel: &str, folder: bool) -> Result<bool, PathProblem> {
     if !is_plain_relative(rel) {
         return Err(PathProblem::Malformed);
     }
@@ -85,8 +95,12 @@ pub fn check_target(root: &Path, rel: &str) -> Result<bool, PathProblem> {
         if meta.is_symlink() {
             return Err(PathProblem::Symlink);
         }
-        let last = parts.peek().is_none();
-        if (last && !meta.is_file()) || (!last && !meta.is_dir()) {
+        let fits = if folder || parts.peek().is_some() {
+            meta.is_dir()
+        } else {
+            meta.is_file()
+        };
+        if !fits {
             return Err(PathProblem::WrongKind);
         }
         if differs_in_case(&parent, part)? {

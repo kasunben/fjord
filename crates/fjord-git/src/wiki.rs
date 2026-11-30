@@ -235,7 +235,7 @@ pub fn write_page(vault: &Vault, git: &Git, request: &Request<'_>) -> Result<Wri
 fn check_page_path(vault: &Vault, path: &str) -> Result<(), WriteError> {
     let wiki = vault.zone_dir(Zone::Wiki);
     let invalid = |why: &str| Err(WriteError::Invalid(format!("{path} {why}")));
-    if !crate::paths::is_plain_relative(path) {
+    if !crate::paths::is_plain_relative(path) || path.contains('\\') {
         return invalid("is not a plain vault-relative path");
     }
     let Some(rest) = path.strip_prefix(wiki).and_then(|r| r.strip_prefix('/')) else {

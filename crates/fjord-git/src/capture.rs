@@ -24,7 +24,7 @@ use fjord_core::{
     zone::Zone,
 };
 
-use crate::{Git, GitError, LockError, Vault, VaultError, VaultLock, ids};
+use crate::{Git, GitError, LockError, Vault, VaultError, VaultLock, ids, paths};
 
 /// Most attempts to find a free file name in one second.
 const MAX_ATTEMPTS: u32 = 10_000;
@@ -230,6 +230,13 @@ pub fn capture(
     let _lock = VaultLock::acquire(&vault.root, request.lock_wait).map_err(CaptureError::Lock)?;
     let now_ms = ids::now_ms().map_err(|e| io_error("cannot read the clock", e))?;
     let now_secs = now_ms / 1000;
+    // Never write through a symlink, which could lead outside the vault.
+    paths::check_folder(&vault.root, &client_dir).map_err(|problem| {
+        CaptureError::Invalid(format!(
+            "{client_dir}/ cannot be used: it {}",
+            problem.message()
+        ))
+    })?;
     let target = vault.root.join(&client_dir);
     fs::create_dir_all(&target).map_err(|e| io_error(format!("cannot create {client_dir}/"), e))?;
 

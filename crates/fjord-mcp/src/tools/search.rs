@@ -67,6 +67,9 @@ pub fn search(context: &Context, args: SearchArgs) -> Result<Page<SearchHit>, To
     if args.query.split_whitespace().next().is_none() {
         return Err(invalid("query must have at least one word"));
     }
+    if args.query.contains('\0') {
+        return Err(invalid("query must not contain a NUL character"));
+    }
     check_tags(&args.tags)?;
     if args.note_type.as_deref().is_some_and(|t| !is_slug(t)) {
         return Err(invalid("type must be lowercase letters, digits, - or _"));

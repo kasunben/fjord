@@ -106,6 +106,7 @@ async fn search_rejects_bad_arguments() {
     for args in [
         json!({}),
         json!({ "query": "  " }),
+        json!({ "query": "a\u{0}b" }),
         json!({ "query": "x", "zones": ["attic"] }),
         json!({ "query": "x", "tags": ["#no"] }),
         json!({ "query": "x", "type": "Not A Type" }),

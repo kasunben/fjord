@@ -407,6 +407,7 @@ async fn wiki_write_stays_inside_the_wiki() {
         "/tmp/new.md",
         "wiki//new.md",
         "wiki\\new.md",
+        "wiki/back\\slash.md",
         "Wiki/new.md",
         "wiki/.hidden.md",
         "wiki/.obsidian/new.md",
@@ -526,4 +527,20 @@ async fn writers_wait_for_the_vault_lock() {
     }
     drop(held);
     assert!(vault.uncommitted().is_empty());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn capture_never_writes_through_a_symlink() {
+    let vault = Vault::new();
+    let outside = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(outside.path(), vault.root().join("stdin/mcp")).unwrap();
+    let client = vault.client(Preset::Owner).await;
+    let (code, message) = client
+        .call("fjord_capture", json!({ "text": "stays inside" }))
+        .await
+        .unwrap_err();
+    assert_eq!(code, "invalid_argument");
+    assert!(message.contains("symlink"), "{message}");
+    assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
 }
