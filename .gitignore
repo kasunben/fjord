@@ -3,7 +3,6 @@
 /target/
 **/*.rs.bk
 *.pdb
-Cargo.lock
 
 # WebAssembly & JS/TS test artifacts (if any)
 
