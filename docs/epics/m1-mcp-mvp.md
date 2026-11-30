@@ -9,7 +9,7 @@
 * **Deliverables:** `fjord-index` SQLite store (plain until M2) keyed by `(logical_path, git_blob_oid)`.
 * **Done when:** modifying one file re-indexes only that file.
 
-#### 1.2 — FTS5 keyword search and basic text extraction
+#### ✅ 1.2 — FTS5 keyword search and basic text extraction
 * **Spec:** §6.4, §9.3
 * **Deliverables:** FTS5 tables; extraction of Markdown, plain text and JSON into `.fjord/cache/`.
 * **Done when:** search returns ranked hits across all three zones.

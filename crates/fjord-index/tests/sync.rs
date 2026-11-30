@@ -1,87 +1,11 @@
 //! Incremental sync tests: only files whose blob OID changed are re-read.
 
-use std::{fs, path::Path};
+mod common;
 
-use fjord_core::{
-    ignore::IgnoreRules,
-    manifest::Manifest,
-    vault::{InitOptions, plan_init},
-    zone::Zone,
-};
-use fjord_git::Git;
-use fjord_index::{Index, SyncReport};
+use std::fs;
 
-struct Vault {
-    _tmp: tempfile::TempDir,
-    manifest: Manifest,
-    git: Git,
-}
-
-impl Vault {
-    /// A committed vault with raw/stdin, wiki and out, plus some files.
-    fn new() -> Self {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().to_path_buf();
-        let plan = plan_init(InitOptions {
-            vault_id: "01JDX5W6Q8T2Z3N4M5P6R7S8T9".into(),
-            device_id: "k7f3ab".into(),
-            device_name: "Test".into(),
-            raw_dir: "stdin".into(),
-            out_dir: "out".into(),
-        })
-        .unwrap();
-        for dir in &plan.dirs {
-            fs::create_dir_all(root.join(dir)).unwrap();
-        }
-        for file in &plan.files {
-            fs::write(root.join(&file.path), &file.contents).unwrap();
-        }
-        let git = Git::at(&root)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_NOSYSTEM", "1");
-        git.init("main").unwrap();
-        let v = Self {
-            _tmp: tmp,
-            manifest: plan.manifest.clone(),
-            git,
-        };
-        v.write("stdin/cli/a.md", "alpha");
-        v.write("stdin/cli/a.md.meta.json", "{}");
-        v.write("wiki/concepts/b.md", "# Beta");
-        v.write("wiki/c.md", "gamma");
-        v.write("out/report.pdf", "%PDF");
-        let mut paths: Vec<&str> = plan.committed_paths().collect();
-        paths.extend([
-            "stdin/cli/a.md",
-            "stdin/cli/a.md.meta.json",
-            "wiki/concepts/b.md",
-            "wiki/c.md",
-            "out/report.pdf",
-        ]);
-        v.git.commit_paths(&paths, "seed").unwrap();
-        v
-    }
-
-    fn root(&self) -> &Path {
-        self.git.dir()
-    }
-
-    fn write(&self, path: &str, text: &str) {
-        let full = self.root().join(path);
-        fs::create_dir_all(full.parent().unwrap()).unwrap();
-        fs::write(full, text).unwrap();
-    }
-
-    fn sync(&self, index: &mut Index) -> SyncReport {
-        let rules =
-            IgnoreRules::parse(&fs::read_to_string(self.root().join(".fjordignore")).unwrap());
-        index.sync(&self.manifest, &rules).unwrap()
-    }
-
-    fn index(&self) -> Index {
-        Index::open(self.root()).unwrap()
-    }
-}
+use common::Vault;
+use fjord_core::zone::Zone;
 
 fn s(items: &[&str]) -> Vec<String> {
     items.iter().map(|i| i.to_string()).collect()

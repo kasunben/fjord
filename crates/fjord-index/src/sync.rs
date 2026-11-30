@@ -1,0 +1,239 @@
+//! Bringing the index up to date with the working tree.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::Path,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use fjord_core::{
+    access::Sensitivity,
+    extract::extract,
+    ignore::IgnoreRules,
+    manifest::Manifest,
+    sidecar::{RawSidecar, is_sidecar, sidecar_path},
+    time::Timestamp,
+    zone::Zone,
+};
+use fjord_git::Git;
+use rusqlite::{Transaction, params};
+use sha2::{Digest, Sha256};
+
+use crate::{CACHE_DIR, Index, IndexError};
+
+/// What a sync changed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SyncReport {
+    /// Paths indexed for the first time.
+    pub added: Vec<String>,
+    /// Paths whose file or sidecar changed and were re-read.
+    pub updated: Vec<String>,
+    /// Paths no longer in the vault.
+    pub removed: Vec<String>,
+    /// Files whose blob OIDs matched and were not read.
+    pub unchanged: usize,
+}
+
+impl SyncReport {
+    /// Whether the sync changed anything.
+    pub fn is_empty(&self) -> bool {
+        self.added.is_empty() && self.updated.is_empty() && self.removed.is_empty()
+    }
+}
+
+/// A file to index, as Git sees it now.
+struct Current {
+    zone: Zone,
+    oid: String,
+    meta_oid: Option<String>,
+}
+
+impl Index {
+    /// Bring the index up to date with the vault's working tree.
+    pub fn sync(
+        &mut self,
+        manifest: &Manifest,
+        rules: &IgnoreRules,
+    ) -> Result<SyncReport, IndexError> {
+        let oids = Git::at(&self.root).blob_oids()?;
+        let current: BTreeMap<String, Current> = oids
+            .iter()
+            .filter_map(|(path, oid)| {
+                let zone = indexable(path, manifest, rules)?;
+                let meta_oid = (zone == Zone::Raw)
+                    .then(|| oids.get(&sidecar_path(path)).cloned())
+                    .flatten();
+                Some((
+                    path.clone(),
+                    Current {
+                        zone,
+                        oid: oid.clone(),
+                        meta_oid,
+                    },
+                ))
+            })
+            .collect();
+
+        let cache = self.root.join(CACHE_DIR);
+        fs::create_dir_all(&cache).map_err(|source| IndexError::Io {
+            path: CACHE_DIR.into(),
+            source,
+        })?;
+
+        let tx = self.conn.transaction()?;
+        let stored: BTreeMap<String, (String, Option<String>)> = {
+            let mut stmt = tx.prepare("SELECT path, blob_oid, meta_oid FROM documents")?;
+            stmt.query_map([], |row| Ok((row.get(0)?, (row.get(1)?, row.get(2)?))))?
+                .collect::<Result<_, _>>()?
+        };
+
+        let mut report = SyncReport::default();
+        let now = now();
+        for (path, cur) in &current {
+            match stored.get(path) {
+                Some((oid, meta)) if *oid == cur.oid && *meta == cur.meta_oid => {
+                    report.unchanged += 1;
+                }
+                existing => {
+                    index_file(&tx, &self.root, path, cur, &now)?;
+                    if existing.is_some() {
+                        report.updated.push(path.clone());
+                    } else {
+                        report.added.push(path.clone());
+                    }
+                }
+            }
+        }
+        for path in stored.keys().filter(|p| !current.contains_key(*p)) {
+            tx.execute("DELETE FROM documents WHERE path = ?1", params![path])?;
+            tx.execute("DELETE FROM fts WHERE path = ?1", params![path])?;
+            report.removed.push(path.clone());
+        }
+        let keep: BTreeSet<String> = {
+            let mut stmt = tx.prepare("SELECT sha256 FROM documents WHERE searchable = 1")?;
+            stmt.query_map([], |row| row.get(0))?
+                .collect::<Result<_, _>>()?
+        };
+        tx.commit()?;
+        prune_cache(&cache, &keep);
+        Ok(report)
+    }
+}
+
+/// Read one file, extract its text, and write its rows and cache entry.
+fn index_file(
+    tx: &Transaction<'_>,
+    root: &Path,
+    path: &str,
+    cur: &Current,
+    now: &str,
+) -> Result<(), IndexError> {
+    let bytes = fs::read(root.join(path)).map_err(|source| IndexError::Io {
+        path: path.into(),
+        source,
+    })?;
+    let sha256: String = Sha256::digest(&bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+
+    let sidecar = cur
+        .meta_oid
+        .as_ref()
+        .and_then(|_| fs::read_to_string(root.join(sidecar_path(path))).ok())
+        .and_then(|text| RawSidecar::from_json(&text).ok());
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let extracted = extract(name, &bytes, sidecar.as_ref());
+    let sensitivity = extracted
+        .as_ref()
+        .map(|e| e.sensitivity)
+        .or(sidecar.as_ref().and_then(|s| s.sensitivity))
+        .unwrap_or_default();
+    // Secret notes are never indexed (SPEC.md §9.2): no text, no cache.
+    let searchable = extracted.is_some() && sensitivity != Sensitivity::Secret;
+
+    tx.execute("DELETE FROM fts WHERE path = ?1", params![path])?;
+    if let (true, Some(e)) = (searchable, &extracted) {
+        tx.execute(
+            "INSERT INTO fts (path, title, tags, body) VALUES (?1, ?2, ?3, ?4)",
+            params![path, e.title, e.tags.join(" "), e.body],
+        )?;
+        let file = root.join(CACHE_DIR).join(format!("{sha256}.txt"));
+        if !file.exists() {
+            fs::write(&file, &e.body).map_err(|source| IndexError::Io {
+                path: format!("{CACHE_DIR}/{sha256}.txt"),
+                source,
+            })?;
+        }
+    }
+    let title = if sensitivity == Sensitivity::Secret {
+        None
+    } else {
+        extracted.as_ref().map(|e| e.title.clone())
+    };
+    tx.execute(
+        "INSERT INTO documents (path, zone, blob_oid, meta_oid, sha256, size, indexed_at,
+                                title, sensitivity, searchable)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+         ON CONFLICT(path) DO UPDATE SET zone = ?2, blob_oid = ?3, meta_oid = ?4,
+           sha256 = ?5, size = ?6, indexed_at = ?7, title = ?8, sensitivity = ?9,
+           searchable = ?10",
+        params![
+            path,
+            cur.zone.as_str(),
+            cur.oid,
+            cur.meta_oid,
+            sha256,
+            i64::try_from(bytes.len()).unwrap_or(i64::MAX),
+            now,
+            title,
+            sensitivity.as_str(),
+            searchable
+        ],
+    )?;
+    Ok(())
+}
+
+/// Remove cache files no searchable document refers to any more.
+fn prune_cache(cache: &Path, keep: &BTreeSet<String>) {
+    let Ok(entries) = fs::read_dir(cache) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if let Some(sha) = name.strip_suffix(".txt")
+            && !keep.contains(sha)
+        {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// The zone of an indexable path, or `None` for files the index skips:
+/// outside the zones, dotfiles or dot-folders, raw sidecars and
+/// `.fjordignore` matches.
+pub fn indexable(path: &str, manifest: &Manifest, rules: &IgnoreRules) -> Option<Zone> {
+    let (first, rest) = path.split_once('/')?;
+    let zone = Zone::ALL
+        .into_iter()
+        .find(|z| manifest.paths.dir(*z) == first)?;
+    if rest.split('/').any(|part| part.starts_with('.')) {
+        return None;
+    }
+    if zone == Zone::Raw && is_sidecar(path) {
+        return None;
+    }
+    if rules.is_ignored(path, false) {
+        return None;
+    }
+    Some(zone)
+}
+
+fn now() -> String {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    Timestamp::from_unix_seconds(secs).to_string()
+}

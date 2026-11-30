@@ -1,0 +1,253 @@
+//! Text extraction for indexing (`SPEC.md` §6.4, §9.3).
+//!
+//! Pure: callers pass file bytes in. Markdown, plain text and JSON are
+//! supported now; PDF, images and Office files arrive with milestone M3.
+
+use alloc::{
+    format,
+    string::{String, ToString},
+    vec::Vec,
+};
+
+use serde_json::Value;
+
+use crate::{access::Sensitivity, capture::split_name, note::WikiNote, sidecar::RawSidecar};
+
+/// Longest title taken from a file's first line.
+const MAX_TITLE_CHARS: usize = 80;
+
+/// What the index stores about a file's text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Extracted {
+    /// A human title.
+    pub title: String,
+    /// Searchable text.
+    pub body: String,
+    /// Tags from frontmatter or the raw sidecar.
+    pub tags: Vec<String>,
+    /// Sensitivity from frontmatter or the raw sidecar (`private` if none).
+    pub sensitivity: Sensitivity,
+}
+
+/// The kinds of file this module can read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// `.md`, `.markdown`
+    Markdown,
+    /// `.txt`, `.text`
+    Text,
+    /// `.json`
+    Json,
+}
+
+/// The kind of a file from its name, or `None` if it is not supported yet.
+pub fn kind_of(file_name: &str) -> Option<Kind> {
+    let (_, ext) = split_name(file_name);
+    match ext?.to_ascii_lowercase().as_str() {
+        "md" | "markdown" => Some(Kind::Markdown),
+        "txt" | "text" => Some(Kind::Text),
+        "json" => Some(Kind::Json),
+        _ => None,
+    }
+}
+
+/// Extract text from a file. `sidecar` is the raw file's sidecar, if any.
+/// Returns `None` for unsupported file types.
+pub fn extract(file_name: &str, bytes: &[u8], sidecar: Option<&RawSidecar>) -> Option<Extracted> {
+    let kind = kind_of(file_name)?;
+    let text = String::from_utf8_lossy(bytes);
+    let (stem, _) = split_name(file_name);
+
+    let (mut title, body, mut tags, mut sensitivity) = match kind {
+        Kind::Markdown => match WikiNote::parse(&text) {
+            Ok(note) => {
+                let fm = note.frontmatter;
+                let title = fm.title.or_else(|| first_heading(&note.body));
+                (title, note.body, fm.tags, fm.sensitivity)
+            }
+            // A page with broken frontmatter is still searchable as text.
+            Err(_) => (first_heading(&text), text.to_string(), Vec::new(), None),
+        },
+        Kind::Text => (None, text.to_string(), Vec::new(), None),
+        Kind::Json => (
+            json_title(&text).or_else(|| Some(stem.to_string())),
+            flatten_json(&text),
+            Vec::new(),
+            None,
+        ),
+    };
+
+    if let Some(meta) = sidecar {
+        if title.is_none() {
+            title = meta
+                .original_name
+                .as_deref()
+                .map(|n| split_name(n).0.to_string());
+        }
+        for tag in &meta.tags {
+            if !tags.contains(tag) {
+                tags.push(tag.clone());
+            }
+        }
+        sensitivity = sensitivity.or(meta.sensitivity);
+    }
+    let title = title
+        .or_else(|| first_line(&body))
+        .unwrap_or_else(|| stem.to_string());
+
+    Some(Extracted {
+        title,
+        body,
+        tags,
+        sensitivity: sensitivity.unwrap_or_default(),
+    })
+}
+
+fn first_heading(markdown: &str) -> Option<String> {
+    markdown.lines().find_map(|line| {
+        let heading = line.strip_prefix("# ")?.trim();
+        (!heading.is_empty()).then(|| heading.to_string())
+    })
+}
+
+fn first_line(text: &str) -> Option<String> {
+    let line = text.lines().map(str::trim).find(|l| !l.is_empty())?;
+    Some(line.chars().take(MAX_TITLE_CHARS).collect())
+}
+
+/// A JSON file's top-level `title` or `name` string, if it has one.
+fn json_title(text: &str) -> Option<String> {
+    let value: Value = serde_json::from_str(text).ok()?;
+    ["title", "name"].iter().find_map(|key| {
+        value
+            .get(*key)?
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.chars().take(MAX_TITLE_CHARS).collect())
+    })
+}
+
+/// JSON as `key.path: value` lines, so names and values are both searchable.
+/// Text that is not valid JSON is indexed as-is.
+fn flatten_json(text: &str) -> String {
+    let Ok(value) = serde_json::from_str::<Value>(text) else {
+        return text.to_string();
+    };
+    let mut lines = Vec::new();
+    walk(&value, "", &mut lines);
+    lines.join("\n")
+}
+
+fn walk(value: &Value, path: &str, lines: &mut Vec<String>) {
+    match value {
+        Value::Object(map) => {
+            for (key, v) in map {
+                let child = if path.is_empty() {
+                    key.clone()
+                } else {
+                    format!("{path}.{key}")
+                };
+                walk(v, &child, lines);
+            }
+        }
+        Value::Array(items) => {
+            for v in items {
+                walk(v, path, lines);
+            }
+        }
+        Value::Null => {}
+        Value::String(s) => lines.push(label(path, s)),
+        other => lines.push(label(path, &other.to_string())),
+    }
+}
+
+fn label(path: &str, value: &str) -> String {
+    if path.is_empty() {
+        value.to_string()
+    } else {
+        format!("{path}: {value}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::time::Timestamp;
+    use alloc::vec;
+
+    #[test]
+    fn kinds() {
+        assert_eq!(kind_of("a.MD"), Some(Kind::Markdown));
+        assert_eq!(kind_of("a.txt"), Some(Kind::Text));
+        assert_eq!(kind_of("a.json"), Some(Kind::Json));
+        assert_eq!(kind_of("a.pdf"), None);
+        assert_eq!(kind_of("README"), None);
+        assert!(extract("scan.pdf", b"%PDF", None).is_none());
+    }
+
+    #[test]
+    fn markdown_with_frontmatter() {
+        let page = "---\ntitle: Rust Ownership\ntags: [rust]\nsensitivity: internal\n---\n# Heading\nBorrowing rules.\n";
+        let e = extract("ownership.md", page.as_bytes(), None).unwrap();
+        assert_eq!(e.title, "Rust Ownership");
+        assert_eq!(e.body, "# Heading\nBorrowing rules.\n");
+        assert_eq!(e.tags, ["rust"]);
+        assert_eq!(e.sensitivity, Sensitivity::Internal);
+    }
+
+    #[test]
+    fn markdown_titles_fall_back() {
+        let e = extract("x.md", b"intro\n# The Heading\n", None).unwrap();
+        assert_eq!(e.title, "The Heading");
+        let e = extract("x.md", b"just a line\n", None).unwrap();
+        assert_eq!(e.title, "just a line");
+        let e = extract("my-note.md", b"", None).unwrap();
+        assert_eq!(e.title, "my-note");
+        assert_eq!(e.sensitivity, Sensitivity::Private);
+    }
+
+    #[test]
+    fn broken_frontmatter_is_still_text() {
+        let e = extract("x.md", b"---\nsensitivity: high\n---\n# Kept\n", None).unwrap();
+        assert!(e.body.contains("# Kept"));
+        assert_eq!(e.title, "Kept");
+    }
+
+    #[test]
+    fn json_is_flattened() {
+        let e = extract(
+            "data.json",
+            br#"{"city":"Oslo","trip":{"days":3,"tags":["fjord","hike"]}}"#,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            e.body,
+            "city: Oslo\ntrip.days: 3\ntrip.tags: fjord\ntrip.tags: hike"
+        );
+        assert_eq!(e.title, "data");
+        let e = extract("trip.json", br#"{"name":"Oslo weekend"}"#, None).unwrap();
+        assert_eq!(e.title, "Oslo weekend");
+        let e = extract("bad.json", b"{not json", None).unwrap();
+        assert_eq!(e.body, "{not json");
+        assert_eq!(e.title, "bad");
+    }
+
+    #[test]
+    fn raw_sidecar_adds_title_tags_and_sensitivity() {
+        let meta = RawSidecar {
+            id: "01JDX5Z0000000000000000000".into(),
+            client: "cli".into(),
+            device_id: "k7f3".into(),
+            captured_at: Timestamp::parse("2026-11-30T19:00:00Z").unwrap(),
+            original_name: Some("Shopping List.txt".into()),
+            sensitivity: Some(Sensitivity::Secret),
+            tags: vec!["errands".into()],
+        };
+        let e = extract("20261130T190000Z-k7f3.txt", b"milk\neggs", Some(&meta)).unwrap();
+        assert_eq!(e.title, "Shopping List");
+        assert_eq!(e.tags, ["errands"]);
+        assert_eq!(e.sensitivity, Sensitivity::Secret);
+    }
+}

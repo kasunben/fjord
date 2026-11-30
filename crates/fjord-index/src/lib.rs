@@ -3,31 +3,35 @@
 //! The index lives in `.fjord/index.db` and is a cache: it can always be
 //! rebuilt from the vault. Documents are keyed by `(path, blob OID)`
 //! (`SPEC.md` §9.1): a sync compares each file's current Git blob OID with
-//! the stored one and re-reads only files that changed. Until vault
-//! encryption arrives (M2) the database is plain SQLite (§9.2).
+//! the stored one and re-reads only files that changed. Extracted text goes
+//! to `.fjord/cache/` and into an FTS5 table for keyword search (§9.3).
+//! `secret` notes are never indexed (§9.2). Until vault encryption arrives
+//! (M2) the database is plain SQLite.
+
+mod search;
+mod sync;
 
 use std::{
-    collections::BTreeMap,
-    fmt,
-    fs::File,
-    io::{self, Read},
+    fmt, io,
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
-use fjord_core::{
-    ignore::IgnoreRules, manifest::Manifest, sidecar::is_sidecar, time::Timestamp, zone::Zone,
-};
-use fjord_git::{Git, GitError};
+use fjord_core::{access::Sensitivity, zone::Zone};
+use fjord_git::GitError;
 use rusqlite::{Connection, OptionalExtension, params};
-use sha2::{Digest, Sha256};
+
+pub use search::{Hit, SearchOptions};
+pub use sync::{SyncReport, indexable};
 
 /// Index database path relative to the vault root.
 pub const INDEX_FILE: &str = ".fjord/index.db";
 
+/// Extraction cache folder relative to the vault root.
+pub const CACHE_DIR: &str = ".fjord/cache";
+
 /// Version of the database layout. A different stored version means the
 /// index is dropped and rebuilt on open.
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 
 /// Why an index operation failed.
 #[derive(Debug)]
@@ -36,7 +40,7 @@ pub enum IndexError {
     Sqlite(rusqlite::Error),
     /// Git could not list the vault's files.
     Git(GitError),
-    /// A file could not be read.
+    /// A file could not be read or written.
     Io {
         /// Vault-relative path.
         path: String,
@@ -50,7 +54,7 @@ impl fmt::Display for IndexError {
         match self {
             IndexError::Sqlite(e) => write!(f, "index database error: {e}"),
             IndexError::Git(e) => write!(f, "{e}"),
-            IndexError::Io { path, source } => write!(f, "cannot read {path}: {source}"),
+            IndexError::Io { path, source } => write!(f, "cannot read or write {path}: {source}"),
         }
     }
 }
@@ -86,32 +90,20 @@ pub struct Document {
     pub zone: Zone,
     /// Git blob OID of the file as last indexed.
     pub blob_oid: String,
+    /// Git blob OID of a raw file's sidecar, if it has one.
+    pub meta_oid: Option<String>,
     /// SHA-256 of the file's plaintext, for duplicate detection.
     pub sha256: String,
     /// Size in bytes.
     pub size: u64,
     /// When this version was indexed.
     pub indexed_at: String,
-}
-
-/// What a sync changed.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct SyncReport {
-    /// Paths indexed for the first time.
-    pub added: Vec<String>,
-    /// Paths whose blob OID changed and were re-read.
-    pub updated: Vec<String>,
-    /// Paths no longer in the vault.
-    pub removed: Vec<String>,
-    /// Files whose blob OID matched and were not read.
-    pub unchanged: usize,
-}
-
-impl SyncReport {
-    /// Whether the sync changed anything.
-    pub fn is_empty(&self) -> bool {
-        self.added.is_empty() && self.updated.is_empty() && self.removed.is_empty()
-    }
+    /// Title, when the file's text could be read.
+    pub title: Option<String>,
+    /// Sensitivity from frontmatter or sidecar (`private` when unlabelled).
+    pub sensitivity: Sensitivity,
+    /// Whether the text is in keyword search (supported type, not secret).
+    pub searchable: bool,
 }
 
 /// An open index for one vault.
@@ -139,71 +131,12 @@ impl Index {
         })
     }
 
-    /// Bring the index up to date with the vault's working tree.
-    pub fn sync(
-        &mut self,
-        manifest: &Manifest,
-        rules: &IgnoreRules,
-    ) -> Result<SyncReport, IndexError> {
-        let current: BTreeMap<String, (Zone, String)> = Git::at(&self.root)
-            .blob_oids()?
-            .into_iter()
-            .filter_map(|(path, oid)| {
-                indexable(&path, manifest, rules).map(|zone| (path, (zone, oid)))
-            })
-            .collect();
-
-        let tx = self.conn.transaction()?;
-        let stored: BTreeMap<String, String> = {
-            let mut stmt = tx.prepare("SELECT path, blob_oid FROM documents")?;
-            stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-                .collect::<Result<_, _>>()?
-        };
-
-        let mut report = SyncReport::default();
-        let now = now();
-        for (path, (zone, oid)) in &current {
-            match stored.get(path) {
-                Some(old) if old == oid => report.unchanged += 1,
-                existing => {
-                    let (sha256, size) = hash_file(&self.root, path)?;
-                    tx.execute(
-                        "INSERT INTO documents (path, zone, blob_oid, sha256, size, indexed_at)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-                         ON CONFLICT(path) DO UPDATE SET zone = ?2, blob_oid = ?3,
-                           sha256 = ?4, size = ?5, indexed_at = ?6",
-                        params![
-                            path,
-                            zone.as_str(),
-                            oid,
-                            sha256,
-                            i64::try_from(size).unwrap_or(i64::MAX),
-                            now
-                        ],
-                    )?;
-                    if existing.is_some() {
-                        report.updated.push(path.clone());
-                    } else {
-                        report.added.push(path.clone());
-                    }
-                }
-            }
-        }
-        for path in stored.keys().filter(|p| !current.contains_key(*p)) {
-            tx.execute("DELETE FROM documents WHERE path = ?1", params![path])?;
-            report.removed.push(path.clone());
-        }
-        tx.commit()?;
-        Ok(report)
-    }
-
     /// The indexed document at `path`, if any.
     pub fn document(&self, path: &str) -> Result<Option<Document>, IndexError> {
         Ok(self
             .conn
             .query_row(
-                "SELECT path, zone, blob_oid, sha256, size, indexed_at
-                 FROM documents WHERE path = ?1",
+                &format!("SELECT {DOC_COLUMNS} FROM documents WHERE path = ?1"),
                 params![path],
                 row_to_document,
             )
@@ -212,10 +145,9 @@ impl Index {
 
     /// All indexed documents, ordered by path.
     pub fn documents(&self) -> Result<Vec<Document>, IndexError> {
-        let mut stmt = self.conn.prepare(
-            "SELECT path, zone, blob_oid, sha256, size, indexed_at
-             FROM documents ORDER BY path",
-        )?;
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {DOC_COLUMNS} FROM documents ORDER BY path"
+        ))?;
         let docs = stmt
             .query_map([], row_to_document)?
             .collect::<Result<_, _>>()?;
@@ -236,6 +168,9 @@ impl Index {
     }
 }
 
+const DOC_COLUMNS: &str =
+    "path, zone, blob_oid, meta_oid, sha256, size, indexed_at, title, sensitivity, searchable";
+
 fn migrate(conn: &Connection) -> Result<(), IndexError> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
@@ -252,15 +187,24 @@ fn migrate(conn: &Connection) -> Result<(), IndexError> {
         // The index is a cache: start again from scratch.
         conn.execute_batch(
             "DROP TABLE IF EXISTS documents;
+             DROP TABLE IF EXISTS fts;
              CREATE TABLE documents (
                path TEXT PRIMARY KEY,
                zone TEXT NOT NULL,
                blob_oid TEXT NOT NULL,
+               meta_oid TEXT,
                sha256 TEXT NOT NULL,
                size INTEGER NOT NULL,
-               indexed_at TEXT NOT NULL
+               indexed_at TEXT NOT NULL,
+               title TEXT,
+               sensitivity TEXT NOT NULL,
+               searchable INTEGER NOT NULL
              );
-             CREATE INDEX documents_sha256 ON documents (sha256);",
+             CREATE INDEX documents_sha256 ON documents (sha256);
+             CREATE VIRTUAL TABLE fts USING fts5(
+               path UNINDEXED, title, tags, body,
+               tokenize = 'unicode61 remove_diacritics 2'
+             );",
         )?;
         conn.execute(
             "INSERT INTO meta (key, value) VALUES ('schema_version', ?1)
@@ -271,70 +215,26 @@ fn migrate(conn: &Connection) -> Result<(), IndexError> {
     Ok(())
 }
 
+fn zone_from(name: &str) -> Zone {
+    Zone::ALL
+        .into_iter()
+        .find(|z| z.as_str() == name)
+        .unwrap_or(Zone::Raw)
+}
+
 fn row_to_document(row: &rusqlite::Row<'_>) -> rusqlite::Result<Document> {
     let zone: String = row.get(1)?;
+    let sensitivity: String = row.get(8)?;
     Ok(Document {
         path: row.get(0)?,
-        zone: Zone::ALL
-            .into_iter()
-            .find(|z| z.as_str() == zone)
-            .unwrap_or(Zone::Raw),
+        zone: zone_from(&zone),
         blob_oid: row.get(2)?,
-        sha256: row.get(3)?,
-        size: u64::try_from(row.get::<_, i64>(4)?).unwrap_or(0),
-        indexed_at: row.get(5)?,
+        meta_oid: row.get(3)?,
+        sha256: row.get(4)?,
+        size: u64::try_from(row.get::<_, i64>(5)?).unwrap_or(0),
+        indexed_at: row.get(6)?,
+        title: row.get(7)?,
+        sensitivity: Sensitivity::from_name(&sensitivity).unwrap_or_default(),
+        searchable: row.get(9)?,
     })
-}
-
-/// The zone of an indexable path, or `None` for files the index skips:
-/// outside the zones, dotfiles or dot-folders, raw sidecars and
-/// `.fjordignore` matches.
-pub fn indexable(path: &str, manifest: &Manifest, rules: &IgnoreRules) -> Option<Zone> {
-    let (first, rest) = path.split_once('/')?;
-    let zone = Zone::ALL
-        .into_iter()
-        .find(|z| manifest.paths.dir(*z) == first)?;
-    if rest.split('/').any(|part| part.starts_with('.')) {
-        return None;
-    }
-    if zone == Zone::Raw && is_sidecar(path) {
-        return None;
-    }
-    if rules.is_ignored(path, false) {
-        return None;
-    }
-    Some(zone)
-}
-
-fn hash_file(root: &Path, path: &str) -> Result<(String, u64), IndexError> {
-    let io_err = |source| IndexError::Io {
-        path: path.to_string(),
-        source,
-    };
-    let mut file = File::open(root.join(path)).map_err(io_err)?;
-    let mut hasher = Sha256::new();
-    let mut buf = [0u8; 64 * 1024];
-    let mut size = 0u64;
-    loop {
-        let n = file.read(&mut buf).map_err(io_err)?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-        size += n as u64;
-    }
-    let hex = hasher
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    Ok((hex, size))
-}
-
-fn now() -> String {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    Timestamp::from_unix_seconds(secs).to_string()
 }

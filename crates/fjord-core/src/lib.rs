@@ -13,6 +13,7 @@ extern crate alloc;
 pub mod access;
 pub mod capture;
 pub mod config;
+pub mod extract;
 pub mod id;
 pub mod ignore;
 pub mod manifest;

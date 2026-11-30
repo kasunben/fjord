@@ -379,6 +379,10 @@ Local stdio defaults to `owner`.
 
 ### 9.3 Search
 * **Keyword:** SQLite FTS5 (available from the MVP).
+  * Text is extracted from Markdown (frontmatter title, tags and sensitivity, then body), plain text and JSON (`key.path: value` lines; title from a top-level `title` or `name`). Raw files add their sidecar's original name and tags. Other types are listed but not searchable until M3 extraction.
+  * Extracted text is cached in `.fjord/cache/<sha256>.txt`, reused for identical content and pruned when unused.
+  * Ranking is BM25 weighted title 10, tags 5, body 1. Every word must match, the last word also as a prefix, and accents are folded. Each word is quoted before it reaches FTS5, so query text can never use FTS syntax.
+  * A sidecar change re-indexes its raw file. `secret` notes keep a metadata row only: no title, text or cache file.
 * **Semantic:** `sqlite-vec` embeddings, local model by default. A cloud embedding service is treated like a cloud curator and limited by `max_sensitivity`.
 * **Graph:** `[[wikilinks]]`, Markdown links, tags and frontmatter relations in `nodes`/`edges` tables.
 

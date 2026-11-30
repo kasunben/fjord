@@ -38,7 +38,7 @@ Milestones, task IDs and status for building Fjord as specified in [`SPEC.md`](.
 | 0.8 | `fjord config get\|set` | ✅ |
 | 0.9 | `fjord doctor` (baseline checks) | ✅ |
 | 1.1 | Incremental index keyed by blob OID | ✅ |
-| 1.2 | FTS5 keyword search and text extraction for md/txt/json | |
+| 1.2 | FTS5 keyword search and text extraction for md/txt/json | ✅ |
 | 1.3 | MCP server over stdio (`owner` preset) | |
 | 1.4 | MVP tools: search, list, read, capture, wiki_write, status | |
 | 1.5 | Localhost HTTP endpoint with static owner token | |
