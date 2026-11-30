@@ -454,12 +454,23 @@ impl Git {
             .stderr(std::process::Stdio::piped())
             .spawn()
             .map_err(GitError::NotInstalled)?;
-        if let Some(mut stdin) = child.stdin.take() {
-            let list: String = paths.iter().map(|p| format!("{p}\n")).collect();
-            stdin.write_all(list.as_bytes()).map_err(GitError::Io)?;
-        }
-        let output = child.wait_with_output().map_err(GitError::Io)?;
-        let out = check("hash-object", output)?;
+        let list: String = paths.iter().map(|p| format!("{p}\n")).collect();
+        let stdin = child.stdin.take();
+        // Git answers while it is still reading: feed it from another
+        // thread, or both sides stall once the pipes are full.
+        let (written, output) = std::thread::scope(|scope| {
+            let writer = scope.spawn(move || match stdin {
+                Some(mut stdin) => stdin.write_all(list.as_bytes()),
+                None => Ok(()),
+            });
+            let output = child.wait_with_output();
+            (writer.join(), output)
+        });
+        // Git's own error explains more than a broken pipe does.
+        let out = check("hash-object", output.map_err(GitError::Io)?)?;
+        written
+            .map_err(|_| GitError::Io(std::io::Error::other("writing to Git stopped")))?
+            .map_err(GitError::Io)?;
         Ok(out.lines().map(str::to_string).collect())
     }
 

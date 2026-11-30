@@ -139,3 +139,21 @@ fn blob_oids_cover_clean_dirty_untracked_and_deleted() {
         assert_eq!(oid, expected.trim(), "{path}");
     }
 }
+
+#[test]
+fn hashes_thousands_of_changed_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = git(dir.path());
+    repo.init("main").unwrap();
+    // Enough names and ids to fill both pipes to `git hash-object`.
+    for n in 0..5000 {
+        let name = format!("a-reasonably-long-page-name-number-{n:05}.md");
+        fs::write(dir.path().join(name), n.to_string()).unwrap();
+    }
+    let (done, finished) = std::sync::mpsc::channel();
+    std::thread::spawn(move || done.send(repo.blob_oids().map(|oids| oids.len())));
+    let count = finished
+        .recv_timeout(std::time::Duration::from_secs(60))
+        .expect("hashing finished");
+    assert_eq!(count.unwrap(), 5000);
+}
