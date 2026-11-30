@@ -21,6 +21,8 @@ publish = false
 
 [workspace.dependencies]
 fjord-core = { path = "crates/fjord-core" }
+serde = { version = "1.0.229", default-features = false, features = ["derive", "alloc"] }
+serde_json = { version = "1.0.154", default-features = false, features = ["alloc"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

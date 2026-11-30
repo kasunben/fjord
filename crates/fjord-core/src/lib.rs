@@ -8,6 +8,13 @@
 
 #![no_std]
 
+extern crate alloc;
+
+pub mod access;
+pub mod id;
+pub mod manifest;
+pub mod zone;
+
 /// Fjord version, taken from the workspace package version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 

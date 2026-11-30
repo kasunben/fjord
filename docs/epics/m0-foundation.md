@@ -9,7 +9,7 @@
 * **Deliverables:** workspace `Cargo.toml` and committed `Cargo.lock`; empty crates `fjord-core`, `fjord-git`, `fjord-index`, `fjord-mcp`, `fjord-curator`, `fjord-backup`, `fjord-cli`, `fjord-wasm`.
 * **Done when:** `cargo build --workspace` and `cargo check --target wasm32-unknown-unknown -p fjord-core` pass.
 
-#### 0.2 — `fjord.json` model, parser and schema
+#### ✅ 0.2 — `fjord.json` model, parser and schema
 * **Spec:** §6.2, §6.3
 * **Deliverables:** typed model and validation in `fjord-core`; `schemas/fjord-v1.json`.
 * **Done when:** valid and invalid fixtures are accepted and rejected; zone folder names default to `raw`, `wiki`, `out`.

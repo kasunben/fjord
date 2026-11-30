@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "vault_id": "01JDX5W6Q8T2Z3N4M5P6R7S8T9",
+  "backups": [
+    {
+      "name": "gd",
+      "provider": "rclone",
+      "remote": "gd:x",
+      "path": "/tmp"
+    }
+  ]
+}
