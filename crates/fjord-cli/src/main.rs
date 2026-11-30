@@ -1,6 +1,7 @@
 //! The `fjord` command-line interface (see `docs/CLI.md`).
 
 mod capture;
+mod config;
 mod ids;
 mod init;
 mod log;
@@ -17,6 +18,9 @@ pub const EXIT_USAGE: u8 = 2;
 
 /// Exit code when another Fjord process holds the vault lock.
 pub const EXIT_LOCKED: u8 = 4;
+
+/// Exit code when something asked for does not exist.
+pub const EXIT_NOT_FOUND: u8 = 5;
 
 /// How long to wait for the vault lock: `FJORD_LOCK_WAIT_MS`, or 10 s.
 pub fn lock_wait() -> std::time::Duration {
@@ -65,6 +69,8 @@ enum Command {
     Status(status::StatusArgs),
     /// Show vault history.
     Log(log::LogArgs),
+    /// Show or change settings in fjord.json.
+    Config(config::ConfigArgs),
 }
 
 /// Global options every command can read.
@@ -94,6 +100,18 @@ impl std::fmt::Display for UsageError {
 
 impl std::error::Error for UsageError {}
 
+/// Something asked for does not exist; exits with [`EXIT_NOT_FOUND`].
+#[derive(Debug)]
+pub struct NotFound(pub String);
+
+impl std::fmt::Display for NotFound {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NotFound {}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let globals = Globals {
@@ -108,6 +126,7 @@ fn main() -> ExitCode {
         Command::Capture(args) => capture::run(args, globals),
         Command::Status(args) => status::run(args, globals),
         Command::Log(args) => log::run(args, globals),
+        Command::Config(args) => config::run(args, globals),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -115,6 +134,8 @@ fn main() -> ExitCode {
             eprintln!("error: {err:#}");
             if err.downcast_ref::<UsageError>().is_some() {
                 ExitCode::from(EXIT_USAGE)
+            } else if err.downcast_ref::<NotFound>().is_some() {
+                ExitCode::from(EXIT_NOT_FOUND)
             } else if matches!(
                 err.downcast_ref::<fjord_git::LockError>(),
                 Some(fjord_git::LockError::Held { .. })

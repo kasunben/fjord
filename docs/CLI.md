@@ -156,6 +156,13 @@ fjord config set <key> <value>
 ```
 Read or change `fjord.json` with schema validation. Keys use dot paths, e.g. `git.push_idle_seconds`. Spec: §6.3.
 
+* Keys are dot paths; list items are numbered from 0, e.g. `backups.0.schedule_cron`.
+* `get` shows the effective value, defaults included: text and numbers plainly, groups as JSON. A key with no value exits with code 5.
+* `set` reads the value as text when the setting is text, and otherwise as JSON (`50`, `true`, `["cli"]`), falling back to text. `null` clears an optional setting; quote a literal word as `'"null"'`.
+* Every change is checked against the whole manifest. An invalid value exits with code 2 and leaves `fjord.json` untouched. A value equal to the current one changes nothing.
+* A valid change rewrites `fjord.json` in Fjord's own formatting and is saved as one commit, `fjord: set <key>`.
+* Some keys are managed elsewhere and refused (exit 2): `version`, `vault_id`, `paths.*` (chosen at `fjord init`), `devices.*` (`fjord device`, M2) and `encryption.enabled` (M2).
+
 ### `fjord doctor`
 ```bash
 fjord doctor [--json]

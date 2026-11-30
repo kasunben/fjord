@@ -39,7 +39,7 @@
 * **Deliverables:** counts per zone, uncommitted and unpushed changes; history listing; `--json` output; global options and exit codes from CLI.md §1.
 * **Done when:** output matches a fixture vault in both text and JSON form.
 
-#### 0.8 — `fjord config get|set`
+#### ✅ 0.8 — `fjord config get|set`
 * **Spec:** §6.3; [`CLI.md`](../CLI.md) §3
 * **Deliverables:** dot-path get/set on `fjord.json` with schema validation and a commit per change.
 * **Done when:** invalid values are rejected with exit code 2 and the file is unchanged.
