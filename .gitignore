@@ -1,0 +1,47 @@
+Rust & Cargo build artifacts
+
+/target/
+/*.rs.bk
+*.pdb
+Cargo.lock
+
+WebAssembly & JS/TS test artifacts (if any)
+
+pkg/
+wasm-pack.log
+node_modules/
+
+Transient AI agent task state (never commit)
+
+CURRENT_TASK.md
+
+Local Fjord vault, SQLite index, & key test fixtures
+
+.fjord/
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.age
+.key
+.env
+.env.
+!.env.example
+
+OS & Editor files
+
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/extensions.json
+.idea/
+*.swp
+*.swo
+*~
+
+Logs & temporary files
+
+*.log
+/tmp/
