@@ -9,7 +9,7 @@ use common::Vault;
 use fjord_core::access::Preset;
 use fjord_git::VaultLock;
 use fjord_mcp::{
-    http::HttpServer,
+    http::{HttpOptions, HttpServer},
     token::{TOKENS_FILE, Tokens},
 };
 use serde_json::{Value, json};
@@ -29,6 +29,10 @@ struct Server {
 }
 
 async fn start(vault: &Vault) -> Server {
+    start_with(vault, HttpOptions::default()).await
+}
+
+async fn start_with(vault: &Vault, options: HttpOptions) -> Server {
     let token = Tokens::of(vault.root())
         .create_owner(Duration::ZERO)
         .unwrap()
@@ -38,7 +42,7 @@ async fn start(vault: &Vault) -> Server {
     let context = vault
         .context(Preset::Reader)
         .with_lock_wait(Duration::from_secs(20));
-    let server = HttpServer::bind(context, "127.0.0.1:0".parse().unwrap(), false)
+    let server = HttpServer::bind(context, "127.0.0.1:0".parse().unwrap(), &options)
         .await
         .unwrap();
     let addr = server.local_addr();
@@ -288,6 +292,48 @@ async fn browser_pages_and_foreign_host_names_are_refused() {
     let by_name = format!("localhost:{}", server.addr.port());
     let reply = server.send(with(capture, "Host", &by_name)).await;
     assert_eq!(reply.status, 200, "{}", reply.body);
+}
+
+#[tokio::test]
+async fn an_allowed_host_name_is_answered_and_still_needs_the_token() {
+    let vault = Vault::new();
+    let options = HttpOptions {
+        allow_hosts: vec!["host.docker.internal".parse().unwrap()],
+        ..HttpOptions::default()
+    };
+    let server = start_with(&vault, options).await;
+    let status = server.post(tool_call("fjord_status", json!({})));
+    let named = |host: &str| with(status.clone(), "Host", host);
+    let with_port = format!("host.docker.internal:{}", server.addr.port());
+    for host in [
+        &with_port,
+        "host.docker.internal",
+        "HOST.Docker.Internal:1",
+        "localhost",
+        &server.addr.to_string(),
+    ] {
+        assert_eq!(server.send(named(host)).await.status, 200, "{host}");
+    }
+    for host in [
+        "evil.example",
+        "docker.internal",
+        "host.docker.internal.evil.example",
+        "evil.host.docker.internal",
+    ] {
+        assert_eq!(server.send(named(host)).await.status, 403, "{host}");
+    }
+    let unsigned = without(named(&with_port), "Authorization");
+    assert_eq!(server.send(unsigned).await.status, 401);
+    let page = with(named(&with_port), "Origin", "https://evil.example");
+    assert_eq!(server.send(page).await.status, 403);
+
+    // Without the option the same name is refused.
+    // (Another vault, kept alive: its folder holds the token.)
+    let other = Vault::new();
+    let plain = start(&other).await;
+    let request = plain.post(tool_call("fjord_status", json!({})));
+    let refused = with(request, "Host", "host.docker.internal");
+    assert_eq!(plain.send(refused).await.status, 403);
 }
 
 #[tokio::test]

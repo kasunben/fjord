@@ -243,7 +243,7 @@ Remove a file from all history: rewrite, force-push and purge the index. Warns t
 
 ### `fjord serve`
 ```bash
-fjord serve [--stdio | --http [<addr>]] [--expose]
+fjord serve [--stdio | --http [<addr>]] [--expose] [--allow-host <name>]...
 ```
 Start the MCP server. `--stdio` runs with the `owner` preset. `--http` serves Streamable HTTP, on `127.0.0.1:8742` unless another address is given, to clients holding the vault's token. Spec: §8.5, §13.
 
@@ -252,6 +252,7 @@ Start the MCP server. `--stdio` runs with the `owner` preset. `--http` serves St
 | `--stdio` | Serve over standard input/output (default) |
 | `--http [<addr>]` | Serve Streamable HTTP on an IP address and port; port `0` picks a free one. Names such as `localhost:8742` are not accepted |
 | `--expose` | Let `--http` listen on an address other machines can reach |
+| `--allow-host <name>` | Also answer requests that call this machine `<name>`, a host name or IP address without a port. May be repeated; needs `--http`, and not with `--expose` |
 
 * Over stdio, standard output carries only MCP messages; errors before the server starts (e.g. not inside a vault) go to standard error with exit code 1. The server exits when the client closes its input.
 * The client's preset comes only from the transport: stdio is always `owner`, and over HTTP the token decides. Tools never accept a preset or scope from the client.
@@ -281,7 +282,8 @@ To use it from an MCP client such as Claude Code, register the command `fjord --
 **Over HTTP**
 * Clients connect to `http://<addr>/mcp` and send `Authorization: Bearer <token>`; a token in the address does not count. The server prints `Listening on <url>` to standard error.
 * The first start makes the vault's token and shows it once, only when standard error is a terminal; otherwise it exits 1 and says to run it in one. `.fjord/tokens.json` holds only the token's SHA-256. The token gives the `owner` preset, which is full access. Delete the file to revoke it, at once even while the server runs, then start the server in a terminal to make a new one.
-* On a loopback address, a client must call the server `127.0.0.1`, `localhost`, `[::1]` or the address given; any other `Host` gets 403, so a client in a container that uses another name for this machine is refused. A request with an `Origin` header gets 403, so web pages cannot call the server.
+* On a loopback address, a client must call the server `127.0.0.1`, `localhost`, `[::1]`, the address given or a name added with `--allow-host`; any other `Host` gets 403. A request with an `Origin` header gets 403, so web pages cannot call the server.
+* `--allow-host` opens nothing to other machines; it only widens the names accepted, and the token and the `Origin` check still apply. Add only names you control or that resolve only on this machine. For a client in a container on Docker Desktop for macOS, which forwards `host.docker.internal` to the loopback address, run `fjord serve --http --allow-host host.docker.internal` and point the client at `http://host.docker.internal:8742/mcp`. Linux has not been tried: there that name usually leads to Docker's bridge address, where a loopback server does not listen.
 * There are no sessions: no `Mcp-Session-Id`, and `GET` and `DELETE` get 405. A missing or wrong token gets 401, and any path but `/mcp` 404. A request may be as large as a capture of `raw.max_file_mb` in base64 (the setting is read at start).
 * `--expose` permits an address other machines can reach and drops the `Host` check. The connection is not encrypted, and the server warns of it: put a TLS reverse proxy, Tailscale or WireGuard in front. OAuth for remote apps comes in M5.
 * Ctrl-C and `SIGTERM` stop the server: it takes no new connections and waits up to 10 s to answer requests in progress. A write still running then is finished, but its reply is lost.

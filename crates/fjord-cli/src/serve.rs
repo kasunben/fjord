@@ -11,7 +11,7 @@ use clap::Args;
 use fjord_core::access::Preset;
 use fjord_git::Vault;
 use fjord_mcp::{
-    http::{HttpServer, check_address, shutdown_signal},
+    http::{HostName, HttpOptions, HttpServer, check_address, shutdown_signal},
     token::{TOKENS_FILE, Tokens},
     tools,
 };
@@ -40,6 +40,17 @@ pub struct ServeArgs {
     // one given, so --stdio is refused by name.
     #[arg(long, requires = "http", conflicts_with = "stdio")]
     expose: bool,
+
+    /// Also answer HTTP requests that call this computer NAME, such as
+    /// host.docker.internal. Opens nothing to other machines. May be repeated.
+    #[arg(
+        long,
+        value_name = "NAME",
+        requires = "http",
+        // An exposed server answers to any name already.
+        conflicts_with_all = ["stdio", "expose"]
+    )]
+    allow_host: Vec<HostName>,
 }
 
 /// Run `fjord serve`. Over standard input/output, standard output belongs to
@@ -62,13 +73,24 @@ pub fn run(args: ServeArgs, globals: Globals) -> Result<()> {
         None => runtime
             .block_on(fjord_mcp::serve_stdio(root))
             .map_err(|e| anyhow!("the MCP server stopped: {e}")),
-        Some(addr) => runtime.block_on(serve_http(root, addr, args.expose, globals.quiet)),
+        Some(addr) => {
+            let options = HttpOptions {
+                expose: args.expose,
+                allow_hosts: args.allow_host,
+            };
+            runtime.block_on(serve_http(root, addr, &options, globals.quiet))
+        }
     }
 }
 
 /// Serve over HTTP until asked to stop, making the vault's token first if it
 /// has none.
-async fn serve_http(root: PathBuf, addr: SocketAddr, expose: bool, quiet: bool) -> Result<()> {
+async fn serve_http(
+    root: PathBuf,
+    addr: SocketAddr,
+    options: &HttpOptions,
+    quiet: bool,
+) -> Result<()> {
     let tokens = Tokens::of(&root);
     let needs_token = !tokens.exist()?;
     // A token is shown once, to a person: never into a service's log.
@@ -80,7 +102,7 @@ async fn serve_http(root: PathBuf, addr: SocketAddr, expose: bool, quiet: bool) 
     // Each request's token decides its preset; this one allows next to nothing.
     let context = tools::Context::new(root, Preset::Reader);
     // Listen first, so that no token is made for a server that cannot start.
-    let server = HttpServer::bind(context, addr, expose).await?;
+    let server = HttpServer::bind(context, addr, options).await?;
 
     if needs_token && let Some(token) = tokens.create_owner(fjord_git::wait_from_env())? {
         eprintln!(
@@ -132,5 +154,11 @@ mod tests {
         assert_eq!(parsed(&["serve", "--http"]), Some(DEFAULT_ADDR));
         assert_eq!(parsed(&["serve"]), None);
         assert!(DEFAULT_ADDR.ip().is_loopback());
+
+        // As documented: `--http` does not swallow the flag after it.
+        let line = ["serve", "--http", "--allow-host", "host.docker.internal"];
+        let args = Command::try_parse_from(line).unwrap().args;
+        assert_eq!(args.http, Some(DEFAULT_ADDR));
+        assert_eq!(args.allow_host, ["host.docker.internal".parse().unwrap()]);
     }
 }

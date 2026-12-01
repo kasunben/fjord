@@ -11,8 +11,9 @@ use std::{
     fmt,
     future::Future,
     io,
-    net::{IpAddr, Ipv4Addr, SocketAddr},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     pin::pin,
+    str::FromStr,
     sync::Arc,
     time::Duration,
 };
@@ -109,6 +110,49 @@ pub fn check_address(addr: SocketAddr, expose: bool) -> Result<(), HttpError> {
     }
 }
 
+/// A name or IP address, without a port, that a client may call a loopback
+/// server by, beside the server's own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostName(String);
+
+impl FromStr for HostName {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let bracketed = text.strip_prefix('[').and_then(|t| t.strip_suffix(']'));
+        // An IPv6 address is kept in brackets, as a `Host` header has it.
+        let name = match bracketed.unwrap_or(text).parse::<Ipv6Addr>() {
+            Ok(ip) => Some(format!("[{ip}]")),
+            Err(_) => (bracketed.is_none() && is_name(text)).then(|| text.to_ascii_lowercase()),
+        };
+        name.map(Self).ok_or_else(|| {
+            format!(
+                "`{text}` is not a host name or IP address; give it without a port, \
+                 as in host.docker.internal"
+            )
+        })
+    }
+}
+
+/// Letters, digits, `.`, `-` and `_`, with at least one letter or digit.
+fn is_name(text: &str) -> bool {
+    text.len() <= 253
+        && text.bytes().any(|b| b.is_ascii_alphanumeric())
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+}
+
+/// How a server listens.
+#[derive(Debug, Clone, Default)]
+pub struct HttpOptions {
+    /// Let the address be one that other machines can reach.
+    pub expose: bool,
+    /// More names a loopback server answers to. An exposed server answers to
+    /// any name.
+    pub allow_hosts: Vec<HostName>,
+}
+
 /// An HTTP server listening for one vault.
 pub struct HttpServer {
     listener: TcpListener,
@@ -127,15 +171,20 @@ impl HttpServer {
     /// Listen on `addr` for the vault `context` works on, with the tokens
     /// that vault accepts. The context's preset is not used: each request's
     /// token decides it. An address other machines can reach is refused
-    /// unless `expose` is set.
-    pub async fn bind(context: Context, addr: SocketAddr, expose: bool) -> Result<Self, HttpError> {
-        check_address(addr, expose)?;
+    /// unless `options` expose it.
+    pub async fn bind(
+        context: Context,
+        addr: SocketAddr,
+        options: &HttpOptions,
+    ) -> Result<Self, HttpError> {
+        check_address(addr, options.expose)?;
         let vault = context.vault_for_server().map_err(HttpError::Vault)?;
         let bind_error = |source| HttpError::Bind { addr, source };
         let listener = TcpListener::bind(addr).await.map_err(bind_error)?;
         let addr = listener.local_addr().map_err(bind_error)?;
 
-        let config = config(addr, max_body_bytes(vault.manifest.raw.max_file_mb));
+        let max_body = max_body_bytes(vault.manifest.raw.max_file_mb);
+        let config = config(addr, &options.allow_hosts, max_body);
         let tokens = Tokens::of(context.root());
         // The owner's token is the only way in, and grants only this.
         let context = context.with_preset(Preset::Owner);
@@ -199,7 +248,11 @@ impl HttpServer {
 }
 
 /// How rmcp checks and answers the requests that get past authentication.
-fn config(addr: SocketAddr, max_body_bytes: usize) -> StreamableHttpServerConfig {
+fn config(
+    addr: SocketAddr,
+    allow_hosts: &[HostName],
+    max_body_bytes: usize,
+) -> StreamableHttpServerConfig {
     let mut config = StreamableHttpServerConfig::default()
         // Fjord serves no web page and answers no cross-origin check, so a
         // request from a page in a browser has no business here.
@@ -208,9 +261,13 @@ fn config(addr: SocketAddr, max_body_bytes: usize) -> StreamableHttpServerConfig
         .with_json_response(true)
         .with_max_request_body_bytes(max_body_bytes);
     if addr.ip().is_loopback() {
-        // Only requests addressed to this machine by a loopback name, so a
-        // web site cannot point its own name here (DNS rebinding).
+        // Only requests addressed to this machine by a loopback name or one
+        // the owner allowed, so a web site cannot point its own name here
+        // (DNS rebinding). The list is never empty, which would allow all.
         config.allowed_hosts.push(addr.ip().to_string());
+        config
+            .allowed_hosts
+            .extend(allow_hosts.iter().map(|host| host.0.clone()));
     } else {
         // Reached by whatever name or address the network gives it.
         config = config.disable_allowed_hosts();
@@ -322,14 +379,57 @@ mod tests {
 
     #[test]
     fn the_host_is_checked_on_loopback_only() {
-        let loopback = config("127.0.0.2:1".parse().unwrap(), 1);
+        let extra = ["host.docker.internal".parse().unwrap()];
+        let loopback = config("127.0.0.2:1".parse().unwrap(), &extra, 1);
         assert_eq!(
             loopback.allowed_hosts,
-            ["localhost", "127.0.0.1", "::1", "127.0.0.2"]
+            [
+                "localhost",
+                "127.0.0.1",
+                "::1",
+                "127.0.0.2",
+                "host.docker.internal"
+            ]
         );
         assert!(loopback.allowed_origins.is_empty());
-        let exposed = config("0.0.0.0:1".parse().unwrap(), 1);
+        let exposed = config("0.0.0.0:1".parse().unwrap(), &extra, 1);
         assert!(exposed.allowed_hosts.is_empty());
+    }
+
+    #[test]
+    fn host_names_are_bare_names_or_addresses() {
+        for (given, kept) in [
+            ("host.docker.internal", "host.docker.internal"),
+            ("My-Mac.local.", "my-mac.local."),
+            ("fjord_box", "fjord_box"),
+            ("172.17.0.1", "172.17.0.1"),
+            ("fd00::1", "[fd00::1]"),
+            ("[FD00::1]", "[fd00::1]"),
+        ] {
+            assert_eq!(given.parse(), Ok(HostName(kept.into())), "{given}");
+        }
+        let long = "a".repeat(254);
+        for bad in [
+            "",
+            " ",
+            ".",
+            "*",
+            "*.docker.internal",
+            "host.docker.internal:8742",
+            "http://host.docker.internal",
+            "host/mcp",
+            "user@host",
+            "two words",
+            "host\n",
+            "[host]",
+            "[fd00::1]:8742",
+            "[172.17.0.1]",
+            "bücher.example",
+            &long,
+        ] {
+            let err = bad.parse::<HostName>().unwrap_err();
+            assert!(err.contains("without a port"), "{bad}: {err}");
+        }
     }
 
     #[test]

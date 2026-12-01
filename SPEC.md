@@ -365,7 +365,7 @@ Local stdio defaults to `owner`.
 * **Audit log** (`.fjord/audit.log`, append-only): time, token name, tool, returned paths, redaction counts. No content.
 * A server holds only the data keys for the levels its clients may read.
 
-**In the MVP** the HTTP endpoint is `/mcp` (Streamable HTTP, without sessions) and there is one token, `owner`: `fjord_` and 256 random bits, with only its SHA-256 in `.fjord/tokens.json` (mode 0600), read on every request so that removing it revokes the token at once. A new token is shown once and only on a terminal, so it never reaches a service's log. Every request with an `Origin` header is refused, and on a loopback address so is a `Host` that does not name that machine. `--expose` permits other addresses, without TLS or the `Host` check. Named tokens, narrower scopes, expiry, rate limits and the audit log arrive with M5.
+**In the MVP** the HTTP endpoint is `/mcp` (Streamable HTTP, without sessions) and there is one token, `owner`: `fjord_` and 256 random bits, with only its SHA-256 in `.fjord/tokens.json` (mode 0600), read on every request so that removing it revokes the token at once. A new token is shown once and only on a terminal, so it never reaches a service's log. Every request with an `Origin` header is refused, and on a loopback address so is a `Host` that neither names that machine nor was added by the owner with `--allow-host` (for example `host.docker.internal`). `--expose` permits other addresses, without TLS or the `Host` check. Named tokens, narrower scopes, expiry, rate limits and the audit log arrive with M5.
 
 ---
 
@@ -563,4 +563,4 @@ Before a milestone is marked complete, automated tests MUST verify the criteria 
 | 0.1.2 | 2026-12-01 | MVP tool behaviour: read, wiki write and MCP capture rules; search filters and index metadata; symlinks never followed; raw content cannot lower its captured sensitivity; owner-only limit for content tools. |
 | 0.1.3 | 2026-12-01 | Pages whose frontmatter or label key cannot be read stay `secret` when they may be labelled so; byte order marks ignored; deleted index data overwritten. |
 | 0.1.4 | 2026-12-01 | A raw file whose sidecar cannot be read counts as `secret`. |
-| 0.1.5 | 2026-12-01 | MVP HTTP endpoint: one hashed owner token, `Origin` and `Host` checks, `--expose`; Git index locking rules. |
+| 0.1.5 | 2026-12-01 | MVP HTTP endpoint: one hashed owner token, `Origin` and `Host` checks, `--expose` and `--allow-host`; Git index locking rules. |

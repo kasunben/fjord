@@ -238,6 +238,11 @@ fn token(vault: &Path) -> String {
 
 /// One HTTP request to the server, returning the whole response.
 fn post(address: &str, token: Option<&str>) -> String {
+    post_as(address, address, token)
+}
+
+/// The same, calling the server `host`.
+fn post_as(address: &str, host: &str, token: Option<&str>) -> String {
     let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
                        "params": { "name": "fjord_status", "arguments": {} } })
     .to_string();
@@ -246,7 +251,7 @@ fn post(address: &str, token: Option<&str>) -> String {
     let mut stream = TcpStream::connect(address).unwrap();
     write!(
         stream,
-        "POST /mcp HTTP/1.1\r\nHost: {address}\r\n{authorization}\
+        "POST /mcp HTTP/1.1\r\nHost: {host}\r\n{authorization}\
          Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n\
          MCP-Protocol-Version: 2025-06-18\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
@@ -262,7 +267,13 @@ fn post(address: &str, token: Option<&str>) -> String {
 fn http_serves_clients_holding_the_token_until_asked_to_stop() {
     let (_tmp, vault) = vault();
     let token = token(&vault);
-    let mut child = serve_command(&vault, &["--http", "127.0.0.1:0"])
+    let allowed = [
+        "--allow-host",
+        "host.docker.internal",
+        "--allow-host",
+        "fjord.test",
+    ];
+    let mut child = serve_command(&vault, &[&["--http", "127.0.0.1:0"][..], &allowed].concat())
         .spawn()
         .unwrap();
     let stderr = child.stderr.take().unwrap();
@@ -285,6 +296,17 @@ fn http_serves_clients_holding_the_token_until_asked_to_stop() {
     assert!(answered.contains("\"zones\""), "{answered}");
     let refused = post(&address, None);
     assert!(refused.starts_with("HTTP/1.1 401"), "{refused}");
+    for (host, status) in [
+        ("host.docker.internal:8742", "200"),
+        ("fjord.test", "200"),
+        ("evil.example", "403"),
+    ] {
+        let reply = post_as(&address, host, Some(&token));
+        assert!(
+            reply.starts_with(&format!("HTTP/1.1 {status}")),
+            "{host}: {reply}"
+        );
+    }
 
     let signalled = Command::new("kill")
         .args(["-TERM", &child.id().to_string()])
@@ -339,6 +361,14 @@ fn bad_http_flags_are_usage_errors() {
         &["--http", "nonsense"],
         &["--http", "localhost:8742"],
         &["--http", "127.0.0.1"],
+        &["--allow-host", "fjord.test"],
+        &["--stdio", "--allow-host", "fjord.test"],
+        &["--http", "--expose", "--allow-host", "fjord.test"],
+        &["--http", "--allow-host"],
+        &["--http", "--allow-host", ""],
+        &["--http", "--allow-host", "*"],
+        &["--http", "--allow-host", "fjord.test:8742"],
+        &["--http", "--allow-host", "http://fjord.test"],
     ] {
         let (out, stderr) = serve_and_exit(&vault, args);
         assert_eq!(out.status.code(), Some(2), "{args:?}: {stderr}");
