@@ -120,6 +120,7 @@ Diagram sources live in [`docs/diagrams/`](docs/diagrams/).
 ├── crates/                 # Rust workspace crates (core, cli, mcp, wasm)
 ├── docs/
 │   ├── CLI.md              # Single reference for every fjord command
+│   ├── clients.md          # Setting up Claude Code and Open WebUI
 │   ├── ROADMAP.md          # Milestones, task IDs, and status
 │   ├── epics/              # Per-milestone task blocks
 │   ├── diagrams/           # Mermaid overview diagrams
@@ -165,6 +166,7 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md) for commit/branch conventions and [`doc
 
 - **Architecture & Specification:** [`SPEC.md`](SPEC.md)
 - **CLI Reference:** [`docs/CLI.md`](docs/CLI.md)
+- **Connecting AI Clients:** [`docs/clients.md`](docs/clients.md)
 - **Roadmap:** [`docs/ROADMAP.md`](docs/ROADMAP.md)
 - **Diagrams:** [`docs/diagrams/`](docs/diagrams/)
 - **Development Workflow:** [`docs/development-workflow.md`](docs/development-workflow.md)
