@@ -196,6 +196,40 @@ fn secret_notes_are_never_indexed() {
 }
 
 #[test]
+fn unreadable_secret_labels_keep_pages_out_of_the_index() {
+    let (v, mut index) = fjord_vault();
+    let pages = [
+        ("wiki/marked.md", "\u{feff}---\nsensitivity: secret\n---\n"),
+        ("wiki/typo.md", "---\nsensitivity: secrt\n---\n"),
+        (
+            "wiki/dated.md",
+            "---\ncreated: 2024-01-01\nsensitivity: secret\n---\n",
+        ),
+        ("wiki/open.md", "---\nsensitivity: secret\n"),
+    ];
+    for (path, front) in pages {
+        v.write(
+            path,
+            &format!("{front}# Bank\nfjord account number {path}\n"),
+        );
+    }
+    v.sync(&mut index);
+
+    let found = index.search("account", &SearchOptions::default()).unwrap();
+    assert!(found.is_empty(), "{:?}", paths(&found));
+    for (path, _) in pages {
+        let doc = index.document(path).unwrap().unwrap();
+        assert_eq!(doc.sensitivity, Sensitivity::Secret, "{path}");
+        assert!(!doc.searchable, "{path}");
+        assert_eq!(doc.title, None, "{path}");
+    }
+    for entry in fs::read_dir(v.root().join(CACHE_DIR)).unwrap() {
+        let text = fs::read_to_string(entry.unwrap().path()).unwrap();
+        assert!(!text.contains("account number"), "{text}");
+    }
+}
+
+#[test]
 fn changing_a_sidecar_reindexes_its_raw_file() {
     let (v, mut index) = fjord_vault();
     v.write(

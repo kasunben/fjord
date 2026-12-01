@@ -398,3 +398,33 @@ async fn a_busy_vault_is_a_conflict() {
         "conflict"
     );
 }
+
+#[tokio::test]
+async fn unreadable_secret_pages_are_listed_as_secret_and_not_searched() {
+    let vault = Vault::new();
+    vault.write(
+        "wiki/marked.md",
+        "\u{feff}---\nsensitivity: secret\n---\nzyzzyva\n",
+    );
+    vault.write("wiki/typo.md", "---\nsensitivity: secrt\n---\nzyzzyva\n");
+    let client = vault.client(Preset::Owner).await;
+
+    let found = client
+        .ok("fjord_search", json!({ "query": "zyzzyva" }))
+        .await;
+    assert!(paths(&found).is_empty(), "{found}");
+    for path in ["wiki/marked.md", "wiki/typo.md"] {
+        let listed = client.ok("fjord_list", json!({ "folder": "wiki" })).await;
+        let item = listed["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["path"] == path)
+            .unwrap();
+        assert_eq!(item["sensitivity"], "secret", "{item}");
+        // The title is the file name, not text from the page.
+        assert!(path.ends_with(item["title"].as_str().unwrap()), "{item}");
+        let read = client.ok("fjord_read", json!({ "path": path })).await;
+        assert_eq!(read["sensitivity"], "secret", "{read}");
+    }
+}

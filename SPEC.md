@@ -1,6 +1,6 @@
 # FJORD — Technical Specification
 
-> **Spec Version:** 0.1.1
+> **Spec Version:** 0.1.3
 > **Status:** Draft. Becomes `1.0.0` once the baseline is agreed.
 > **Target Audience:** Human engineers and autonomous coding agents
 > **Delivery Plan:** [`docs/ROADMAP.md`](docs/ROADMAP.md) and [`docs/epics/`](docs/epics/)
@@ -246,7 +246,8 @@ locked: false                     # true keeps the curator out
 ```
 
 **Reading and writing frontmatter:**
-* Every field is optional when reading, because people write pages too; the curator fills the gaps. A page without a leading `---` line has no frontmatter.
+* Every field is optional when reading, because people write pages too; the curator fills the gaps. A page without a leading `---` line has no frontmatter. A UTF-8 byte order mark before that line, and spaces after either `---` line, are ignored.
+* **Unreadable frontmatter** gives no fields. The page counts as `secret` if any `sensitivity` line in the block says anything but plainly `public`, `internal` or `private`; otherwise as `private`, whatever it says. The key is matched in any letter case, indented or quoted, with or without its colon, and a block that never closes runs to the end of the page. A Markdown file in UTF-16 always counts as `secret`, because its label cannot be read.
 * Fjord reads a YAML subset: plain, single- and double-quoted scalars, flow lists (`[a, b]`), block lists (`- a`), booleans, `~`/`null`, and ` # comments`. Fjord's keys must use that subset; a map or block text under one of them is an error that names the line.
 * Keys Fjord does not know (e.g. `aliases`), comment lines and blank lines are kept verbatim and in order, after Fjord's keys.
 * Fjord writes its keys in the order above, quotes values only when YAML would misread them (e.g. `"yes"`, `"42"`, `"a: b"`), writes lists as flow lists, and omits empty lists, absent fields and `locked: false`. Frontmatter lines are written with `\n`; the body is kept byte for byte.
@@ -376,6 +377,7 @@ Local stdio defaults to `owner`.
 ### 9.2 Storage Protection
 * The index is SQLCipher-encrypted with a key in the OS keychain. (`sqlite-vec` compatibility with SQLCipher is verified early.)
 * `secret` notes are never indexed; they are searched by keyword in memory only.
+* Data deleted from the index is overwritten, so text that stops being indexable does not linger in the database.
 * A server indexes only what its keys can decrypt.
 * With vault encryption off, a plain database relying on full-disk encryption is acceptable.
 
@@ -550,3 +552,4 @@ Before a milestone is marked complete, automated tests MUST verify the criteria 
 | 0.1.0 | 2026-11-30 | Rebaseline after review: zones with configurable folders; plaintext working tree with AES-SIV/`age` Git encryption; per-sensitivity data keys, pairing and recovery kit; presets and scopes replace trust tiers; OAuth and audit for remote access; SQLCipher index with blob-OID change detection; digest ledger and review branch; folder/rclone backups with restore; expanded MCP tools; threat model, glossary, non-goals and platforms; roadmap moved to `docs/ROADMAP.md`. |
 | 0.1.1 | 2026-11-30 | CLI review settled; command reference moved to `docs/CLI.md`; `fjord service` added to the MVP. |
 | 0.1.2 | 2026-12-01 | MVP tool behaviour: read, wiki write and MCP capture rules; search filters and index metadata; symlinks never followed; raw content cannot lower its captured sensitivity; owner-only limit for content tools. |
+| 0.1.3 | 2026-12-01 | Pages whose frontmatter cannot be read stay `secret` when they may be labelled so; byte order marks ignored; deleted index data overwritten. |

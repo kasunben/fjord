@@ -22,6 +22,9 @@ use crate::{
 /// The frontmatter fence.
 const FENCE: &str = "---";
 
+/// The byte order mark some editors start a file with.
+const BYTE_ORDER_MARK: char = '\u{feff}';
+
 /// Fjord's own frontmatter keys, in canonical order.
 pub const KNOWN_KEYS: [&str; 9] = [
     "id",
@@ -113,8 +116,9 @@ pub fn is_tag(tag: &str) -> bool {
 
 impl WikiNote {
     /// Parse a page. Text without a leading `---` fence has no frontmatter.
+    /// A byte order mark before the fence is ignored.
     pub fn parse(text: &str) -> Result<Self, NoteError> {
-        let Some(after_open) = strip_fence_line(text) else {
+        let Some(after_open) = open_frontmatter(text) else {
             return Ok(Self {
                 frontmatter: Frontmatter::default(),
                 body: text.to_string(),
@@ -129,11 +133,10 @@ impl WikiNote {
                 return Err(err(1, "frontmatter starts with --- but never ends"));
             }
             let (line, next) = split_line(rest);
-            let trimmed = line.trim_end_matches('\r');
-            if trimmed == FENCE || trimmed == "..." {
+            if closes_frontmatter(line) {
                 break next;
             }
-            lines.push(trimmed);
+            lines.push(line.trim_end_matches('\r'));
             rest = next;
         };
 
@@ -187,10 +190,55 @@ impl WikiNote {
 }
 
 /// If `text` starts with a `---` line, return what follows it.
-fn strip_fence_line(text: &str) -> Option<&str> {
-    let rest = text.strip_prefix(FENCE)?;
-    rest.strip_prefix('\n')
-        .or_else(|| rest.strip_prefix("\r\n"))
+fn open_frontmatter(text: &str) -> Option<&str> {
+    let text = text.strip_prefix(BYTE_ORDER_MARK).unwrap_or(text);
+    let (line, rest) = text.split_once('\n')?;
+    (line.trim_end() == FENCE).then_some(rest)
+}
+
+/// Whether this line ends a frontmatter block.
+fn closes_frontmatter(line: &str) -> bool {
+    matches!(line.trim_end(), FENCE | "...")
+}
+
+/// Whether a page whose frontmatter cannot be read may be labelled `secret`:
+/// true if any `sensitivity` line in the block says anything but plainly
+/// `public`, `internal` or `private`. A block that never ends runs to the end
+/// of the text.
+pub fn may_be_labelled_secret(text: &str) -> bool {
+    open_frontmatter(text).is_some_and(|block| {
+        block
+            .lines()
+            .take_while(|line| !closes_frontmatter(line))
+            .any(is_doubtful_label)
+    })
+}
+
+/// Whether `line` is a sensitivity label that does not clearly stay below
+/// `secret`. The key is matched loosely (indented, quoted, any letter case,
+/// missing its colon), since the block it is in is already broken.
+fn is_doubtful_label(line: &str) -> bool {
+    const KEY: &str = "sensitivity";
+    let line = line.trim_start_matches([' ', '\t', '-', '"', '\'']);
+    let Some((key, rest)) = line.split_at_checked(KEY.len()) else {
+        return false;
+    };
+    let longer_word = rest.starts_with(|c: char| c.is_alphanumeric() || c == '_' || c == '-');
+    if !key.eq_ignore_ascii_case(KEY) || longer_word {
+        return false;
+    }
+    let value = rest
+        .trim_start_matches(['"', '\'', ' ', '\t'])
+        .strip_prefix(':')
+        .and_then(|raw| {
+            parse_scalar(strip_comment(raw.trim_start()), false)
+                .ok()
+                .flatten()
+        });
+    !value.is_some_and(|name| {
+        Sensitivity::from_name(&name.to_ascii_lowercase())
+            .is_some_and(|level| level < Sensitivity::Secret)
+    })
 }
 
 /// Split off the first line (without its `\n`) and the remainder.
@@ -619,6 +667,68 @@ mod tests {
         let text = note.to_markdown();
         assert_eq!(text, "---\ntitle: \"yes\"\ntags: [\"a,b\", plain]\n---\n");
         assert_eq!(WikiNote::parse(&text).unwrap(), note);
+    }
+
+    #[test]
+    fn byte_order_mark_and_fence_spaces_are_ignored() {
+        for text in [
+            "\u{feff}---\nsensitivity: secret\n---\nbody",
+            "\u{feff}---\r\nsensitivity: secret\r\n---\r\nbody",
+            "--- \nsensitivity: secret\n---\t\nbody",
+        ] {
+            let note = WikiNote::parse(text).unwrap();
+            let label = note.frontmatter.sensitivity;
+            assert_eq!(label, Some(Sensitivity::Secret), "{text:?}");
+            assert_eq!(note.body, "body", "{text:?}");
+        }
+        // Without frontmatter the text is kept byte for byte.
+        let plain = "\u{feff}# Title\n";
+        assert_eq!(WikiNote::parse(plain).unwrap().body, plain);
+    }
+
+    #[test]
+    fn doubtful_labels_in_a_broken_block() {
+        for line in [
+            "sensitivity: secret",
+            "sensitivity:secret",
+            "Sensitivity: Secret",
+            "  sensitivity : \"secret\" # mine",
+            "\"sensitivity\": secret",
+            "- sensitivity: secret",
+            "sensitivity: secrt",
+            "sensitivity: high",
+            "sensitivity: [secret]",
+            "sensitivity: \"secret",
+            "sensitivity: private secret",
+            "sensitivity = secret",
+            "sensitivity secret",
+            "sensitivity:",
+        ] {
+            let text = format!("---\ntags: one\n{line}\n---\n");
+            assert!(may_be_labelled_secret(&text), "{line:?}");
+        }
+        for line in [
+            "sensitivity: public",
+            "sensitivity: 'internal'",
+            "sensitivity: Private # fine",
+            "sensitivity_note: secret",
+            "title: The Secret Garden",
+            "tags: one",
+        ] {
+            let text = format!("---\ntags: one\n{line}\n---\n");
+            assert!(!may_be_labelled_secret(&text), "{line:?}");
+        }
+        // Every label counts, not only the first.
+        assert!(may_be_labelled_secret(
+            "---\nsensitivity: public\nsensitivity: secret\n---\n"
+        ));
+        // A block that never ends is searched to the end of the text; text
+        // after a closed block, or without one, is not a label.
+        assert!(may_be_labelled_secret("---\nx: 1\n\nsensitivity: secret\n"));
+        assert!(!may_be_labelled_secret(
+            "---\nx: 1\n---\nsensitivity: secret\n"
+        ));
+        assert!(!may_be_labelled_secret("sensitivity: secret\n"));
     }
 
     #[test]

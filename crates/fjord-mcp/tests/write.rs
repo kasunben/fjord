@@ -633,4 +633,18 @@ async fn wiki_write_leaves_an_unreadable_page_for_a_person() {
         .await;
     let fm = WikiNote::parse(&vault.text(path)).unwrap().frontmatter;
     assert_eq!(fm.sensitivity, Some(Sensitivity::Secret));
+
+    // Nor in the content a client sends.
+    let path = "wiki/sent.md";
+    client
+        .ok(
+            "fjord_wiki_write",
+            json!({ "path": path, "content": "\u{feff}---\nsensitivity: secret\n---\nv1\n" }),
+        )
+        .await;
+    let text = vault.text(path);
+    assert!(text.starts_with("---\n"), "{text:?}");
+    assert_eq!(text.matches("---\n").count(), 2, "one block: {text:?}");
+    let fm = WikiNote::parse(&text).unwrap().frontmatter;
+    assert_eq!(fm.sensitivity, Some(Sensitivity::Secret));
 }

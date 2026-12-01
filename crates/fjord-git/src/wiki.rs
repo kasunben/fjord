@@ -265,8 +265,6 @@ fn stored_frontmatter(path: &str, bytes: &[u8]) -> Result<Frontmatter, WriteErro
         WriteError::Invalid(format!("{path} {why}; fix it by hand before writing to it"))
     };
     let text = std::str::from_utf8(bytes).map_err(|_| unreadable("is not UTF-8 text".into()))?;
-    // Some editors start a file with a byte order mark.
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     WikiNote::parse(text)
         .map(|note| note.frontmatter)
         .map_err(|e| unreadable(format!("has frontmatter that cannot be read ({e})")))

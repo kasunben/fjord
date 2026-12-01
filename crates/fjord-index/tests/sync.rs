@@ -157,3 +157,62 @@ fn index_survives_reopen_and_rebuilds_on_schema_change() {
     let mut index = v.index();
     assert_eq!(v.sync(&mut index).added.len(), 4, "old schema is rebuilt");
 }
+
+/// Fail if `word` is anywhere in the index database or its cache.
+fn assert_not_on_disk(v: &Vault, word: &str) {
+    for dir in [".fjord", fjord_index::CACHE_DIR] {
+        for entry in fs::read_dir(v.root().join(dir)).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_file() {
+                let bytes = fs::read(&path).unwrap();
+                assert!(
+                    !bytes.windows(word.len()).any(|w| w == word.as_bytes()),
+                    "{word} is still in {}",
+                    path.display()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_page_turned_secret_leaves_nothing_in_the_index() {
+    let v = Vault::new();
+    // Other pages share the search index, so it is not simply emptied.
+    v.write("wiki/c.md", &"quokka zyzzyva ".repeat(200));
+    let mut index = v.index();
+    v.sync(&mut index);
+    v.write(
+        "wiki/c.md",
+        &format!("---\nsensitivity: secret\n---\n{}", "quokka ".repeat(200)),
+    );
+    v.sync(&mut index);
+    drop(index);
+    assert_not_on_disk(&v, "zyzzyva");
+}
+
+#[test]
+fn rebuilding_leaves_nothing_of_the_old_index_behind() {
+    let v = Vault::new();
+    // Enough text to fill pages that a rebuild does not need again.
+    v.write("wiki/c.md", &"zyzzyva ".repeat(20_000));
+    let mut index = v.index();
+    v.sync(&mut index);
+    drop(index);
+
+    // An older version indexed text that must not be kept any more.
+    v.write("wiki/c.md", "---\nsensitivity: secret\n---\n");
+    let db = v.root().join(fjord_index::INDEX_FILE);
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute(
+        "UPDATE meta SET value = '3' WHERE key = 'schema_version'",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+    let mut index = v.index();
+    v.sync(&mut index);
+    drop(index);
+
+    assert_not_on_disk(&v, "zyzzyva");
+}

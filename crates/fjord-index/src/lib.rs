@@ -31,7 +31,7 @@ pub const CACHE_DIR: &str = ".fjord/cache";
 
 /// Version of the database layout. A different stored version means the
 /// index is dropped and rebuilt on open.
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
 
 /// Why an index operation failed.
 #[derive(Debug)]
@@ -133,6 +133,9 @@ impl Index {
         let conn = Connection::open(db)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        // Overwrite what is deleted, so text that may not be indexed any
+        // more (a page now `secret`, a dropped old index) does not linger.
+        conn.pragma_update(None, "secure_delete", "ON")?;
         migrate(&conn)?;
         Ok(Self {
             conn,
@@ -237,7 +240,8 @@ fn migrate(conn: &Connection) -> Result<(), IndexError> {
              CREATE VIRTUAL TABLE fts USING fts5(
                path UNINDEXED, title, tags, body,
                tokenize = 'unicode61 remove_diacritics 2'
-             );",
+             );
+             INSERT INTO fts (fts, rank) VALUES ('secure-delete', 1);",
         )?;
         conn.execute(
             "INSERT INTO meta (key, value) VALUES ('schema_version', ?1)

@@ -14,7 +14,7 @@ use serde_json::Value;
 use crate::{
     access::Sensitivity,
     capture::split_name,
-    note::{Frontmatter, WikiNote},
+    note::{Frontmatter, WikiNote, may_be_labelled_secret},
     sidecar::RawSidecar,
     time::Timestamp,
 };
@@ -32,7 +32,8 @@ pub struct Extracted {
     /// Tags from frontmatter or the raw sidecar.
     pub tags: Vec<String>,
     /// Sensitivity from frontmatter or the raw sidecar (`private` if none).
-    /// For a raw file with both, the stricter label.
+    /// For a raw file with both, the stricter label. `secret` when a Markdown
+    /// file's label cannot be read and may say so.
     pub sensitivity: Sensitivity,
     /// Id from the raw sidecar, else from frontmatter.
     pub id: Option<String>,
@@ -81,8 +82,12 @@ pub fn extract(file_name: &str, bytes: &[u8], sidecar: Option<&RawSidecar>) -> O
                 let tags = core::mem::take(&mut front.tags);
                 (title, note.body, tags, front.sensitivity)
             }
-            // A page with broken frontmatter is still searchable as text.
-            Err(_) => (first_heading(&text), text.to_string(), Vec::new(), None),
+            // Broken frontmatter is read as text, unless it may hide a
+            // `secret` label: the caller then keeps it out of the index.
+            Err(_) => {
+                let label = may_be_labelled_secret(&text).then_some(Sensitivity::Secret);
+                (first_heading(&text), text.to_string(), Vec::new(), label)
+            }
         },
         Kind::Text => (None, text.to_string(), Vec::new(), None),
         Kind::Json => (
@@ -110,6 +115,10 @@ pub fn extract(file_name: &str, bytes: &[u8], sidecar: Option<&RawSidecar>) -> O
         let captured = meta.effective_sensitivity();
         sensitivity = Some(sensitivity.map_or(captured, |own| own.max(captured)));
     }
+    // The labels of a UTF-16 page cannot be read at all.
+    if kind == Kind::Markdown && is_utf16(bytes) {
+        sensitivity = Some(Sensitivity::Secret);
+    }
     let title = title
         .or_else(|| first_line(&body))
         .unwrap_or_else(|| stem.to_string());
@@ -126,6 +135,11 @@ pub fn extract(file_name: &str, bytes: &[u8], sidecar: Option<&RawSidecar>) -> O
             .or(front.updated)
             .or(front.created),
     })
+}
+
+/// Whether the bytes start with a UTF-16 byte order mark.
+fn is_utf16(bytes: &[u8]) -> bool {
+    bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff])
 }
 
 fn first_heading(markdown: &str) -> Option<String> {
@@ -234,9 +248,31 @@ mod tests {
 
     #[test]
     fn broken_frontmatter_is_still_text() {
-        let e = extract("x.md", b"---\nsensitivity: high\n---\n# Kept\n", None).unwrap();
+        let e = extract("x.md", b"---\ncreated: 2024-01-01\n---\n# Kept\n", None).unwrap();
         assert!(e.body.contains("# Kept"));
         assert_eq!(e.title, "Kept");
+        assert_eq!(e.sensitivity, Sensitivity::Private);
+    }
+
+    #[test]
+    fn unreadable_secret_labels_stay_secret() {
+        for page in [
+            "\u{feff}---\nsensitivity: secret\n---\n# Bank\n",
+            "---\ncreated: 2024-01-01\nsensitivity: secret\n---\n# Bank\n",
+            "---\nsensitivity: secrt\n---\n# Bank\n",
+            "---\nsensitivity: secret\n# Bank\n",
+        ] {
+            let e = extract("x.md", page.as_bytes(), None).unwrap();
+            assert_eq!(e.sensitivity, Sensitivity::Secret, "{page:?}");
+        }
+        // A broken page is never less than private, whatever it says.
+        let page = b"---\ntags: one\nsensitivity: public\n---\n";
+        let e = extract("x.md", page, None).unwrap();
+        assert_eq!(e.sensitivity, Sensitivity::Private);
+        for mark in [[0xff, 0xfe], [0xfe, 0xff]] {
+            let e = extract("x.md", &[mark[0], mark[1], b'x', 0], None).unwrap();
+            assert_eq!(e.sensitivity, Sensitivity::Secret);
+        }
     }
 
     #[test]
@@ -309,6 +345,14 @@ mod tests {
         let e = extract("a.md", page, Some(&meta)).unwrap();
         assert_eq!(e.sensitivity, Sensitivity::Private);
         let e = extract("a.md", b"---\nsensitivity: secret\n---\n", Some(&meta)).unwrap();
+        assert_eq!(e.sensitivity, Sensitivity::Secret);
+        let e = extract("a.md", b"---\nsensitivity: secrt\n---\n", Some(&meta)).unwrap();
+        assert_eq!(e.sensitivity, Sensitivity::Secret);
+
+        // Broken content cannot lower a secret capture either.
+        meta.sensitivity = Some(Sensitivity::Secret);
+        let broken = b"---\ntags: one\nsensitivity: public\n---\n";
+        let e = extract("a.md", broken, Some(&meta)).unwrap();
         assert_eq!(e.sensitivity, Sensitivity::Secret);
     }
 }
