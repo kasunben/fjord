@@ -34,7 +34,7 @@
 * **Deliverables:** documented setup for Claude Code (stdio) and Open WebUI (HTTP).
 * **Done when:** both clients can search, read, capture and write a wiki page.
 
-#### 1.7 — CLI `search`, `read` and `index rebuild`
+#### ✅ 1.7 — CLI `search`, `read` and `index rebuild`
 * **Spec:** §9; [`CLI.md`](../CLI.md) §4
 * **Deliverables:** CLI commands sharing the MCP tool code paths, with `--json` output.
 * **Done when:** CLI and MCP return the same results for the same query.

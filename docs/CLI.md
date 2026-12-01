@@ -29,10 +29,11 @@ This is the **single source of truth** for the `fjord` command line. [`SPEC.md`]
 | Variable | Meaning |
 | :--- | :--- |
 | `FJORD_VAULT` | Same as `--vault` |
-| `FJORD_LOCK_WAIT_MS` | How long a writing command waits for another Fjord process to finish, and then for another program to release Git's index lock (up to this long for each), before giving up with exit code 4 (default 10000) |
+| `FJORD_LOCK_WAIT_MS` | How long a command waits for another Fjord process to finish, and a writing command then for another program to release Git's index lock (up to this long for each), before giving up with exit code 4 (default 10000) |
 
 ### 1.3 Writing to a Vault
 * Only one Fjord process writes to a vault at a time. Writing commands hold an OS lock on `.fjord/lock`, which is released automatically when the process ends, so a crash never leaves the vault locked.
+* `search`, `read` by id and `index rebuild` take the lock too, so the index is never built from half-written captures.
 * Every writing command ends in exactly one Git commit containing only the files it wrote. Anything you have staged yourself is left staged and out of Fjord's commit.
 * If the commit fails, the files the command wrote are removed, so the vault is left as it was.
 * Fjord takes Git's own index lock only to write. Commands and MCP tools that only read (`status`, `doctor`, search, list, read) never take it, so they cannot make a commit, yours or Fjord's, fail with `index.lock` exists.
@@ -44,7 +45,7 @@ This is the **single source of truth** for the `fjord` command line. [`SPEC.md`]
 | 0 | Success |
 | 1 | General error |
 | 2 | Usage error (bad arguments) |
-| 3 | Conflict (the page changed since it was read, or a merge needs attention) |
+| 3 | Conflict (the page changed since it was read, several files have the id asked for, or a merge needs attention) |
 | 4 | Vault busy: locked by another Fjord process, or Git's index locked by another program |
 | 5 | Not found (also returned when access is not allowed) |
 
@@ -214,21 +215,46 @@ A raw folder that is reached through a symlink is refused, so a capture never le
 
 ### `fjord search`
 ```bash
-fjord search <query> [--zone raw|wiki|out] [--tag <tag>] [--limit <n>] [--json]
+fjord search <query> [--zone raw|wiki|out]... [--tag <tag>]... [--type <type>] [--since <date>] [--until <date>] [--limit <n>] [--cursor <cursor>] [--json]
 ```
 Search the vault. Keyword search in M1; semantic and graph search added in M3. Spec: §9.3.
 
+* This runs the `fjord_search` tool (see `fjord serve`) with full access, so the same query gives the same results as an agent gets: every word must match, the last also as a prefix, and secret notes are not searched.
+* Each hit prints its path and title, then an excerpt with matches in `[` `]`. With none it prints `No matches.` and exits 0.
+* When more hits remain, the last line gives the `--cursor` value for the next ones.
+* `--json` prints the tool's result: `{items: [{path, zone, title, snippet, score}], next_cursor?}`.
+
+| Option | Meaning |
+| :--- | :--- |
+| `--zone <zone>` | `raw`, `wiki` or `out`; repeatable (default all) |
+| `--tag <tag>` | Only notes with this tag; repeatable, all must match |
+| `--type <type>` | Only pages of this frontmatter type |
+| `--since <date>`, `--until <date>` | A day (`2026-11-30`, UTC, inclusive) or an RFC 3339 time; undated notes are left out |
+| `--limit <n>` | Most hits (default 20, at most 100) |
+| `--cursor <cursor>` | Continue after an earlier search's `next_cursor` |
+
 ### `fjord read`
 ```bash
-fjord read <path|id> [--json]
+fjord read <path|id> [--json [--cursor <cursor>]]
 ```
-Print a note. Binary raw files print their extracted text and metadata. Spec: §6.4.
+Print a note. Spec: §6.4.
+
+* The argument is an id if it is a ULID, and otherwise a path from the vault's root, as search shows it. This runs the `fjord_read` tool with full access: it opens only the files search and list show, `secret` notes included.
+* Prints the whole file: byte for byte when piped or redirected. On a terminal, carriage returns are removed and other control characters, except line breaks and tabs, show as `�`, so a captured file cannot drive the terminal.
+* For a file whose text cannot be read yet (anything but UTF-8 Markdown, plain text and JSON, until extraction arrives in M3) it prints the file's metadata instead.
+* `--json` prints the tool's result: metadata and one part of at most 64 KB, with a `next_cursor` to pass as `--cursor` while more remains.
+* Exits 5 when there is no such note, 3 when several files have the id, and 4 when reading by id and another writer keeps the vault busy.
 
 ### `fjord index rebuild`
 ```bash
-fjord index rebuild
+fjord index rebuild [--json]
 ```
-Rebuild the local index, e.g. after corruption or an embedding model change. Keyword search stays available during a rebuild. Spec: §9.4.
+Read every file again into the search index, e.g. after corruption. Spec: §9.1.
+
+* The vault lock is held throughout: searches and writing commands wait until it finishes, up to `FJORD_LOCK_WAIT_MS`, then report busy. A search sees the old index or the new one, never a partial one.
+* A damaged index database is deleted and made anew. A rebuild that fails for another reason keeps the old index.
+* Prints how many files are listed and how many are searchable; `--json` prints `{"files": …, "searchable": …}`.
+* Rebuilding for a new embedding model in the background, while keyword search stays available, comes with M3 (`SPEC.md` §9.4).
 
 ### `fjord forget`
 *Later.*

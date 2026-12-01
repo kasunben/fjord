@@ -1,6 +1,6 @@
 # FJORD — Technical Specification
 
-> **Spec Version:** 0.1.5
+> **Spec Version:** 0.1.6
 > **Status:** Draft. Becomes `1.0.0` once the baseline is agreed.
 > **Target Audience:** Human engineers and autonomous coding agents
 > **Delivery Plan:** [`docs/ROADMAP.md`](docs/ROADMAP.md) and [`docs/epics/`](docs/epics/)
@@ -378,6 +378,7 @@ Local stdio defaults to `owner`.
 * Indexed files: everything in the three zones except dotfiles and dot-folders, raw sidecars (their metadata joins the raw file's entry), `.fjordignore` matches, and symlinks (including anything reached through one), so nothing outside the vault is ever read.
 * Each entry also stores the note's id (sidecar, else frontmatter), tags, page type and date. A note's date is when a raw file was captured, or a page's `updated` (else `created`) time.
 * The index is a cache in `.fjord/index.db`. A sync is one transaction, and an index with a different schema version is dropped and rebuilt.
+* `fjord index rebuild` reads every file again under the vault lock, in one transaction, so searches wait and see the old index or the new one. A damaged database is deleted first.
 
 ### 9.2 Storage Protection
 * The index is SQLCipher-encrypted with a key in the OS keychain. (`sqlite-vec` compatibility with SQLCipher is verified early.)
@@ -564,3 +565,4 @@ Before a milestone is marked complete, automated tests MUST verify the criteria 
 | 0.1.3 | 2026-12-01 | Pages whose frontmatter or label key cannot be read stay `secret` when they may be labelled so; byte order marks ignored; deleted index data overwritten. |
 | 0.1.4 | 2026-12-01 | A raw file whose sidecar cannot be read counts as `secret`. |
 | 0.1.5 | 2026-12-01 | MVP HTTP endpoint: one hashed owner token, `Origin` and `Host` checks, `--expose` and `--allow-host`, graceful stop; Git index locking rules. |
+| 0.1.6 | 2026-12-01 | Keyword index rebuild: every file read again in one transaction under the vault lock; a damaged database is replaced. |
