@@ -621,6 +621,29 @@ async fn wiki_write_leaves_an_unreadable_page_for_a_person() {
         assert_eq!((vault.subjects(), vault.uncommitted()), before);
     }
 
+    // A label under another spelling is neither dropped nor accepted.
+    let path = "wiki/capital.md";
+    vault.write(path, "---\nSensitivity: secret\n---\nv1\n");
+    let read = client.ok("fjord_read", json!({ "path": path })).await;
+    assert_eq!(read["sensitivity"], "secret");
+    let before = (vault.subjects(), vault.uncommitted());
+    for (path, base_hash) in [(path, Some(&read["hash"])), ("wiki/other.md", None)] {
+        let mut args = json!({
+            "path": path,
+            "content": "---\nSensitivity: secret\n---\nv2\n",
+        });
+        if let Some(hash) = base_hash {
+            args["content"] = json!("---\ntitle: Capital\n---\nv2\n");
+            args["base_hash"] = hash.clone();
+        }
+        let (code, message) = client.call("fjord_wiki_write", args).await.unwrap_err();
+        assert_eq!(code, "invalid_argument", "{path}");
+        assert!(message.contains("sensitivity label"), "{message}");
+    }
+    assert_eq!(vault.text(path), "---\nSensitivity: secret\n---\nv1\n");
+    assert!(!vault.root().join("wiki/other.md").exists());
+    assert_eq!((vault.subjects(), vault.uncommitted()), before);
+
     // A byte order mark does not hide a page's sensitivity.
     let path = "wiki/marked.md";
     vault.write(path, "\u{feff}---\nsensitivity: secret\n---\nv1\n");

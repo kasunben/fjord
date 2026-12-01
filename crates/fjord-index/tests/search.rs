@@ -206,6 +206,7 @@ fn unreadable_secret_labels_keep_pages_out_of_the_index() {
             "---\ncreated: 2024-01-01\nsensitivity: secret\n---\n",
         ),
         ("wiki/open.md", "---\nsensitivity: secret\n"),
+        ("wiki/capital.md", "---\nSensitivity: secret\n---\n"),
     ];
     for (path, front) in pages {
         v.write(

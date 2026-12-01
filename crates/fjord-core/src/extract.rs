@@ -33,7 +33,7 @@ pub struct Extracted {
     pub tags: Vec<String>,
     /// Sensitivity from frontmatter or the raw sidecar (`private` if none).
     /// For a raw file with both, the stricter label. `secret` when a Markdown
-    /// file's label cannot be read and may say so.
+    /// file has a label that cannot be read and may say so.
     pub sensitivity: Sensitivity,
     /// Id from the raw sidecar, else from frontmatter.
     pub id: Option<String>,
@@ -80,7 +80,14 @@ pub fn extract(file_name: &str, bytes: &[u8], sidecar: Option<&RawSidecar>) -> O
                 front = note.frontmatter;
                 let title = front.title.take().or_else(|| first_heading(&note.body));
                 let tags = core::mem::take(&mut front.tags);
-                (title, note.body, tags, front.sensitivity)
+                // A label under another spelling of the key can only raise
+                // the level.
+                let label = if front.has_unread_secret_label() {
+                    Some(Sensitivity::Secret)
+                } else {
+                    front.sensitivity
+                };
+                (title, note.body, tags, label)
             }
             // Broken frontmatter is read as text, unless it may hide a
             // `secret` label: the caller then keeps it out of the index.
@@ -310,6 +317,34 @@ mod tests {
         assert_eq!(e.title, "Shopping List");
         assert_eq!(e.tags, ["errands"]);
         assert_eq!(e.sensitivity, Sensitivity::Secret);
+    }
+
+    #[test]
+    fn secret_labels_under_other_spellings_stay_secret() {
+        for front in [
+            "Sensitivity: secret",
+            "SENSITIVITY: secret",
+            "\"sensitivity\": secret",
+            "Sensitivity: secrt",
+            "sensitivity: public\nSensitivity: secret",
+        ] {
+            let page = format!("---\n{front}\n---\n");
+            let e = extract("x.md", page.as_bytes(), None).unwrap();
+            assert_eq!(e.sensitivity, Sensitivity::Secret, "{front:?}");
+        }
+        for (front, level) in [
+            ("nested:\n  sensitivity: secret", Sensitivity::Private),
+            ("# Sensitivity: secret", Sensitivity::Private),
+            ("sensitivity:", Sensitivity::Private),
+            (
+                "sensitivity: internal\nSensitivity: public",
+                Sensitivity::Internal,
+            ),
+        ] {
+            let page = format!("---\n{front}\n---\n");
+            let e = extract("x.md", page.as_bytes(), None).unwrap();
+            assert_eq!(e.sensitivity, level, "{front:?}");
+        }
     }
 
     #[test]

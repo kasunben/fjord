@@ -133,6 +133,13 @@ pub fn write_page(vault: &Vault, git: &Git, request: &Request<'_>) -> Result<Wri
     }
     let note = WikiNote::parse(request.content)
         .map_err(|e| WriteError::Invalid(format!("the page's frontmatter is invalid: {e}")))?;
+    if note.frontmatter.has_unread_secret_label() {
+        return Err(WriteError::Invalid(
+            "the page's frontmatter has a sensitivity label that cannot be read; \
+             write the key as `sensitivity`"
+                .into(),
+        ));
+    }
     let has_frontmatter = note.body.len() != request.content.len();
 
     // One writer at a time, from the version check to the commit.
@@ -265,9 +272,14 @@ fn stored_frontmatter(path: &str, bytes: &[u8]) -> Result<Frontmatter, WriteErro
         WriteError::Invalid(format!("{path} {why}; fix it by hand before writing to it"))
     };
     let text = std::str::from_utf8(bytes).map_err(|_| unreadable("is not UTF-8 text".into()))?;
-    WikiNote::parse(text)
-        .map(|note| note.frontmatter)
-        .map_err(|e| unreadable(format!("has frontmatter that cannot be read ({e})")))
+    let note = WikiNote::parse(text)
+        .map_err(|e| unreadable(format!("has frontmatter that cannot be read ({e})")))?;
+    if note.frontmatter.has_unread_secret_label() {
+        return Err(unreadable(
+            "has a sensitivity label that cannot be read".into(),
+        ));
+    }
+    Ok(note.frontmatter)
 }
 
 /// Fill in the frontmatter Fjord maintains: Fjord assigns a page's id,

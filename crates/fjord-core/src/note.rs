@@ -79,6 +79,16 @@ impl Frontmatter {
         self.sensitivity.unwrap_or_default()
     }
 
+    /// Whether a key Fjord does not know looks like a sensitivity label that
+    /// may say `secret`, e.g. `Sensitivity: secret`. Nested keys are not
+    /// labels.
+    pub fn has_unread_secret_label(&self) -> bool {
+        self.extra
+            .iter()
+            .filter_map(|chunk| chunk.lines().next())
+            .any(|line| !line.starts_with([' ', '\t']) && is_doubtful_label(line))
+    }
+
     fn is_empty(&self) -> bool {
         *self == Frontmatter::default()
     }
@@ -216,7 +226,7 @@ pub fn may_be_labelled_secret(text: &str) -> bool {
 
 /// Whether `line` is a sensitivity label that does not clearly stay below
 /// `secret`. The key is matched loosely (indented, quoted, any letter case,
-/// missing its colon), since the block it is in is already broken.
+/// missing its colon), since Fjord could not read it as a label.
 fn is_doubtful_label(line: &str) -> bool {
     const KEY: &str = "sensitivity";
     let line = line.trim_start_matches([' ', '\t', '-', '"', '\'']);
