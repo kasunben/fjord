@@ -335,7 +335,9 @@ fn check_labels(vault: &Vault, verbose: bool, checks: &mut Vec<Check>) {
         .ignore_rules()
         .map_err(anyhow::Error::new)
         .and_then(|rules| {
-            let git = Git::at(&vault.root);
+            // Doctor only looks: `git status` must not rewrite the index, which
+            // takes the lock a running capture or wiki write needs.
+            let git = Git::at(&vault.root).env("GIT_OPTIONAL_LOCKS", "0");
             Ok(unreadable_labels(&git, &vault.manifest, &rules)?)
         });
     let found = match found {
@@ -418,7 +420,7 @@ fn label_fix(found: &[(String, LabelProblem)], raw_prefix: &str) -> String {
         (utf16, "Save each UTF-16 page as UTF-8."),
         (
             raw_content,
-            "Raw files are never edited: capture a corrected copy of each.",
+            "Raw files are never edited: to keep one secret, set `sensitivity` to `secret` in its .meta.json; to make it searchable, capture a corrected copy (the original stays hidden).",
         ),
     ];
     let wanted: Vec<&str> = steps

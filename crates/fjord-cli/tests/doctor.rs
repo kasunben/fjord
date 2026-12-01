@@ -367,3 +367,50 @@ fn a_long_list_of_hidden_files_is_cut_unless_verbose() {
     assert!(text.contains("raw/cli/12.md"), "{text}");
     assert!(!text.contains("more; run"), "{text}");
 }
+
+#[test]
+fn doctor_leaves_gits_index_alone() {
+    let (_tmp, vault) = vault();
+    // A tracked file with a new time makes `git status` want to rewrite the
+    // index, taking the lock a running capture needs.
+    fs::File::options()
+        .write(true)
+        .open(vault.join("fjord.json"))
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_000_000))
+        .unwrap();
+    let index = vault.join(".git/index");
+    let before = fs::read(&index).unwrap();
+    let (_, report) = doctor(&vault);
+    assert_eq!(check(&report, "labels").0, "ok");
+    assert!(
+        fs::read(&index).unwrap() == before,
+        "the index was rewritten"
+    );
+}
+
+#[test]
+fn a_raw_file_is_no_longer_named_once_its_sidecar_says_secret() {
+    let (_tmp, vault) = vault();
+    let sidecar = |level: &str| {
+        format!(
+            "{{\"id\":\"01JDX5Z0000000000000000000\",\"client\":\"cli\",\"device_id\":\"k7f3ab\",\"captured_at\":\"2026-11-30T19:00:00Z\",\"sensitivity\":\"{level}\"}}"
+        )
+    };
+    write(&vault, "raw/cli/a.md", b"---\nSensitivity: secret\n---\n");
+    write(
+        &vault,
+        "raw/cli/a.md.meta.json",
+        sidecar("private").as_bytes(),
+    );
+    let (_, report) = doctor(&vault);
+    assert_problem(&report, "labels", "warn", "set `sensitivity` to `secret`");
+
+    write(
+        &vault,
+        "raw/cli/a.md.meta.json",
+        sidecar("secret").as_bytes(),
+    );
+    let (_, report) = doctor(&vault);
+    assert_eq!(check(&report, "labels").0, "ok", "{report:#}");
+}
