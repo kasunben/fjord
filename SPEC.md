@@ -1,6 +1,6 @@
 # FJORD — Technical Specification
 
-> **Spec Version:** 0.1.4
+> **Spec Version:** 0.1.5
 > **Status:** Draft. Becomes `1.0.0` once the baseline is agreed.
 > **Target Audience:** Human engineers and autonomous coding agents
 > **Delivery Plan:** [`docs/ROADMAP.md`](docs/ROADMAP.md) and [`docs/epics/`](docs/epics/)
@@ -160,6 +160,7 @@ fjord/
 │   ├── index.db                # SQLCipher index (§9)
 │   ├── cache/                  # Extracted text from raw files (rebuildable)
 │   ├── audit.log               # Append-only access log (§8.5)
+│   ├── tokens.json             # Hashes of static tokens, never the tokens (§8.5)
 │   └── lock                    # Single-writer lock (§10.2)
 ├── raw/                        # Raw zone (folder name configurable)
 │   └── <client>/               # One folder per client, e.g. `raw/cli/`, `raw/phone/`
@@ -364,6 +365,8 @@ Local stdio defaults to `owner`.
 * **Audit log** (`.fjord/audit.log`, append-only): time, token name, tool, returned paths, redaction counts. No content.
 * A server holds only the data keys for the levels its clients may read.
 
+**In the MVP** the HTTP endpoint is `/mcp` (Streamable HTTP, without sessions) and there is one token, `owner`: `fjord_` and 256 random bits, with only its SHA-256 in `.fjord/tokens.json` (mode 0600), read on every request so that removing it revokes the token at once. A new token is shown once and only on a terminal, so it never reaches a service's log. Every request with an `Origin` header is refused, and on a loopback address so is a `Host` that does not name that machine. `--expose` permits other addresses, without TLS or the `Host` check. Named tokens, narrower scopes, expiry, rate limits and the audit log arrive with M5.
+
 ---
 
 ## 9. Index & Search (`fjord-index`)
@@ -497,7 +500,7 @@ A write that finds the index locked by another program keeps trying for up to as
 * Unknown or malformed arguments are `invalid_argument`. Paths are vault-relative, with the configured folder names; zone filters use the logical names `raw`, `wiki` and `out`.
 
 ### 13.4 MVP Subset
-The MVP (milestones M0–M1) ships `fjord serve --stdio` and a localhost HTTP endpoint with a static `owner` token, exposing `fjord_search` (FTS5), `fjord_list`, `fjord_read`, `fjord_capture`, `fjord_wiki_write` and `fjord_status`.
+The MVP (milestones M0–M1) ships `fjord serve --stdio` and a localhost HTTP endpoint with a static `owner` token (§8.5), exposing `fjord_search` (FTS5), `fjord_list`, `fjord_read`, `fjord_capture`, `fjord_wiki_write` and `fjord_status`.
 
 **MVP limit:** until redaction (M3) and the curator's review branch (M4) exist, `fjord_search`, `fjord_list`, `fjord_read` and `fjord_wiki_write` answer only the `owner` preset, and every other preset gets `not_found`. This narrows §13.2; `fjord_capture` and `fjord_status` follow it as written. Secret notes are not yet searched (§9.2).
 
@@ -560,3 +563,4 @@ Before a milestone is marked complete, automated tests MUST verify the criteria 
 | 0.1.2 | 2026-12-01 | MVP tool behaviour: read, wiki write and MCP capture rules; search filters and index metadata; symlinks never followed; raw content cannot lower its captured sensitivity; owner-only limit for content tools. |
 | 0.1.3 | 2026-12-01 | Pages whose frontmatter or label key cannot be read stay `secret` when they may be labelled so; byte order marks ignored; deleted index data overwritten. |
 | 0.1.4 | 2026-12-01 | A raw file whose sidecar cannot be read counts as `secret`. |
+| 0.1.5 | 2026-12-01 | MVP HTTP endpoint: one hashed owner token, `Origin` and `Host` checks, `--expose`; Git index locking rules. |

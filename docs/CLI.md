@@ -82,7 +82,7 @@ This is the **single source of truth** for the `fjord` command line. [`SPEC.md`]
 | [`fjord read`](#fjord-read) | Notes | M1 |
 | [`fjord review`](#fjord-review) | Curator | M4 |
 | [`fjord search`](#fjord-search) | Notes | M1 |
-| [`fjord serve`](#fjord-serve) | Server | M1 (`--expose` M5) |
+| [`fjord serve`](#fjord-serve) | Server | M1 |
 | [`fjord service`](#fjord-service) | Server | M1 |
 | [`fjord status`](#fjord-status) | Vault | M0 |
 | [`fjord sync`](#fjord-sync) | Devices | M2 |
@@ -245,16 +245,16 @@ Remove a file from all history: rewrite, force-push and purge the index. Warns t
 ```bash
 fjord serve [--stdio | --http [<addr>]] [--expose]
 ```
-Start the MCP server. `--stdio` runs with the `owner` preset. `--http` listens on `127.0.0.1:8742` by default; on first run in M1 it creates a static owner token and shows it once. Spec: §8.5, §13.
+Start the MCP server. `--stdio` runs with the `owner` preset. `--http` serves Streamable HTTP, on `127.0.0.1:8742` unless another address is given, to clients holding the vault's token. Spec: §8.5, §13.
 
 | Option | Meaning |
 | :--- | :--- |
 | `--stdio` | Serve over standard input/output (default) |
-| `--http [<addr>]` | Serve Streamable HTTP on a loopback address |
-| `--expose` | Required to listen on a non-loopback address (M5) |
+| `--http [<addr>]` | Serve Streamable HTTP on an IP address and port; port `0` picks a free one. Names such as `localhost:8742` are not accepted |
+| `--expose` | Let `--http` listen on an address other machines can reach |
 
 * Over stdio, standard output carries only MCP messages; errors before the server starts (e.g. not inside a vault) go to standard error with exit code 1. The server exits when the client closes its input.
-* The client's preset comes only from the transport: stdio is always `owner`. Tools never accept a preset or scope from the client.
+* The client's preset comes only from the transport: stdio is always `owner`, and over HTTP the token decides. Tools never accept a preset or scope from the client.
 * Tool failures are results with `isError: true` and `{"error": {"code", "message"}}`, where `code` is one of `not_found`, `conflict`, `too_large`, `rate_limited`, `invalid_argument` or `internal`. A tool the preset may not call reports `not_found`.
 * List tools take `cursor` and `limit` (default 20, at most 100) and return `next_cursor` while more remain.
 * Unknown or malformed arguments are `invalid_argument`. A tool that waits longer than `FJORD_LOCK_WAIT_MS` for another writer, or for another program to release Git's index lock, reports `conflict`; search and list wait for other writers too, because they update the index first.
@@ -277,6 +277,21 @@ Start the MCP server. `--stdio` runs with the `owner` preset. `--http` listens o
 * `fjord_capture` follows `raw.max_file_mb` (`too_large`) and `.fjordignore`.
 
 To use it from an MCP client such as Claude Code, register the command `fjord --vault /path/to/vault serve --stdio`.
+
+**Over HTTP**
+* Clients connect to `http://<addr>/mcp` and send `Authorization: Bearer <token>`; a token in the address does not count. The server prints `Listening on <url>` to standard error.
+* The first start makes the vault's token and shows it once, only when standard error is a terminal; otherwise it exits 1 and says to run it in one. `.fjord/tokens.json` holds only the token's SHA-256. The token gives the `owner` preset, which is full access. Delete the file to revoke it, at once even while the server runs, then start the server in a terminal to make a new one.
+* On a loopback address, a client must call the server `127.0.0.1`, `localhost`, `[::1]` or the address given; any other `Host` gets 403, so a client in a container that uses another name for this machine is refused. A request with an `Origin` header gets 403, so web pages cannot call the server.
+* There are no sessions: no `Mcp-Session-Id`, and `GET` and `DELETE` get 405. A missing or wrong token gets 401, and any path but `/mcp` 404. A request may be as large as a capture of `raw.max_file_mb` in base64 (the setting is read at start).
+* `--expose` permits an address other machines can reach and drops the `Host` check. The connection is not encrypted, and the server warns of it: put a TLS reverse proxy, Tailscale or WireGuard in front. OAuth for remote apps comes in M5.
+* Ctrl-C and `SIGTERM` stop the server: it takes no new connections and waits up to 10 s to answer requests in progress. A write still running then is finished, but its reply is lost.
+* Exits 2 for bad flags, or a non-loopback address without `--expose`; 1 when the address is in use, the token file cannot be used, or there is no terminal to show a new token on.
+
+With the server running, register it in Claude Code with:
+
+```bash
+claude mcp add --transport http fjord http://127.0.0.1:8742/mcp --header "Authorization: Bearer <token>"
+```
 
 ### `fjord service`
 ```bash

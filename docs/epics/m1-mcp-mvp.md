@@ -2,7 +2,7 @@
 
 **Goal:** a working MCP server over a local vault so Fjord can be test-run with real agents.
 **Platforms:** macOS and Linux.
-**Out of scope:** encryption, semantic search, OCR/Office extraction, remote exposure, OAuth.
+**Out of scope:** encryption, semantic search, OCR/Office extraction, OAuth and TLS for remote access (`--expose` only permits plain HTTP).
 
 #### ✅ 1.1 — Incremental index keyed by blob OID
 * **Spec:** §9.1
@@ -24,7 +24,7 @@
 * **Deliverables:** `fjord_search`, `fjord_list`, `fjord_read`, `fjord_capture`, `fjord_wiki_write` (with `base_hash` conflict check), `fjord_status`.
 * **Done when:** each tool has integration tests against a fixture vault.
 
-#### 1.5 — Localhost HTTP endpoint
+#### ✅ 1.5 — Localhost HTTP endpoint
 * **Spec:** §8.5, §13.4
 * **Deliverables:** `fjord serve --http 127.0.0.1:<port>` with one static owner token (hashed at rest), `Origin` validation.
 * **Done when:** requests without a valid token are rejected; binding to non-loopback requires an explicit flag.
