@@ -9,14 +9,14 @@ use std::{
 
 use fjord_core::{
     access::Sensitivity,
-    extract::{extract, sensitivity_of},
+    extract::{Kind, LabelProblem, extract, kind_of, label_problem, sensitivity_of},
     ignore::IgnoreRules,
     manifest::Manifest,
     sidecar::{Sidecar, is_sidecar, sidecar_path},
     time::Timestamp,
     zone::Zone,
 };
-use fjord_git::sidecar::read_sidecar;
+use fjord_git::{Git, sidecar::read_sidecar};
 use rusqlite::{Transaction, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 
@@ -215,6 +215,42 @@ fn index_file(
         ],
     )?;
     Ok(())
+}
+
+/// The files that count as `secret` only because a label cannot be read,
+/// ordered by path. This reads the working tree as a sync would, and neither
+/// opens nor changes the index.
+pub fn unreadable_labels(
+    git: &Git,
+    manifest: &Manifest,
+    rules: &IgnoreRules,
+) -> Result<Vec<(String, LabelProblem)>, IndexError> {
+    let root = git.dir();
+    let mut found = Vec::new();
+    for path in git.blob_oids()?.into_keys() {
+        let Some(zone) = indexable(&path, manifest, rules) else {
+            continue;
+        };
+        let sidecar = if zone == Zone::Raw {
+            read_sidecar(root, &path)
+        } else {
+            Sidecar::Absent
+        };
+        let name = path.rsplit('/').next().unwrap_or(&path);
+        // Only Markdown carries a label of its own.
+        let bytes = if kind_of(name) == Some(Kind::Markdown) {
+            fs::read(root.join(&path)).map_err(|source| IndexError::Io {
+                path: path.clone(),
+                source,
+            })?
+        } else {
+            Vec::new()
+        };
+        if let Some(problem) = label_problem(name, &bytes, &sidecar) {
+            found.push((path, problem));
+        }
+    }
+    Ok(found)
 }
 
 /// A change key for a sidecar Git gives no OID for (ignored, a symlink or a

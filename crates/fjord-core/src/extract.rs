@@ -67,6 +67,50 @@ pub fn kind_of(file_name: &str) -> Option<Kind> {
     }
 }
 
+/// Why a file counts as `secret` although no label that was read says so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LabelProblem {
+    /// The raw file's sidecar cannot be read.
+    Sidecar,
+    /// Markdown frontmatter that cannot be read and may say `secret`.
+    Frontmatter {
+        /// The line where reading failed.
+        line: usize,
+    },
+    /// A `sensitivity` key in another spelling that may say `secret`.
+    Key,
+    /// Markdown saved as UTF-16.
+    Utf16,
+}
+
+/// Why a file's label cannot be read, if that makes it count as `secret`.
+/// `None` for a file whose sidecar already says `secret`. Only Markdown files
+/// carry a label of their own, so `bytes` matter for no other kind.
+pub fn label_problem(file_name: &str, bytes: &[u8], sidecar: &Sidecar) -> Option<LabelProblem> {
+    match sidecar {
+        Sidecar::Unreadable => return Some(LabelProblem::Sidecar),
+        Sidecar::Read(m) if m.effective_sensitivity() == Sensitivity::Secret => return None,
+        Sidecar::Read(_) | Sidecar::Absent => {}
+    }
+    if kind_of(file_name) != Some(Kind::Markdown) {
+        return None;
+    }
+    if is_utf16(bytes) {
+        return Some(LabelProblem::Utf16);
+    }
+    let text = String::from_utf8_lossy(bytes);
+    match WikiNote::parse(&text) {
+        Ok(note) => {
+            let front = note.frontmatter;
+            (front.has_unread_secret_label() && front.sensitivity != Some(Sensitivity::Secret))
+                .then_some(LabelProblem::Key)
+        }
+        Err(err) => {
+            may_be_labelled_secret(&text).then_some(LabelProblem::Frontmatter { line: err.line })
+        }
+    }
+}
+
 /// The sensitivity to enforce on a file, given what [`extract`] returned for
 /// it. A file whose text cannot be extracted has only its sidecar's level.
 pub fn sensitivity_of(extracted: Option<&Extracted>, sidecar: &Sidecar) -> Sensitivity {
@@ -91,21 +135,10 @@ pub fn extract(file_name: &str, bytes: &[u8], sidecar: &Sidecar) -> Option<Extra
                 front = note.frontmatter;
                 let title = front.title.take().or_else(|| first_heading(&note.body));
                 let tags = core::mem::take(&mut front.tags);
-                // A label under another spelling of the key can only raise
-                // the level.
-                let label = if front.has_unread_secret_label() {
-                    Some(Sensitivity::Secret)
-                } else {
-                    front.sensitivity
-                };
-                (title, note.body, tags, label)
+                (title, note.body, tags, front.sensitivity)
             }
-            // Broken frontmatter is read as text, unless it may hide a
-            // `secret` label: the caller then keeps it out of the index.
-            Err(_) => {
-                let label = may_be_labelled_secret(&text).then_some(Sensitivity::Secret);
-                (first_heading(&text), text.to_string(), Vec::new(), label)
-            }
+            // A page with broken frontmatter is still read as text.
+            Err(_) => (first_heading(&text), text.to_string(), Vec::new(), None),
         },
         Kind::Text => (None, text.to_string(), Vec::new(), None),
         Kind::Json => (
@@ -135,8 +168,8 @@ pub fn extract(file_name: &str, bytes: &[u8], sidecar: &Sidecar) -> Option<Extra
     if let Some(captured) = sidecar.sensitivity() {
         sensitivity = Some(sensitivity.map_or(captured, |own| own.max(captured)));
     }
-    // The labels of a UTF-16 page cannot be read at all.
-    if kind == Kind::Markdown && is_utf16(bytes) {
+    // A label that may say `secret` and cannot be read counts as one.
+    if label_problem(file_name, bytes, sidecar).is_some() {
         sensitivity = Some(Sensitivity::Secret);
     }
     let title = title
@@ -379,6 +412,64 @@ mod tests {
         assert_eq!(e.date.unwrap().as_str(), "2026-02-01T00:00:00Z");
         let e = extract("x.md", b"no frontmatter", &Sidecar::Absent).unwrap();
         assert_eq!((e.id, e.note_type, e.date), (None, None, None));
+    }
+
+    #[test]
+    fn label_problems_are_what_make_a_file_secret_without_a_label() {
+        let meta = |level| {
+            Sidecar::Read(RawSidecar {
+                id: "01JDX5Z0000000000000000000".into(),
+                client: "cli".into(),
+                device_id: "k7f3".into(),
+                captured_at: Timestamp::parse("2026-11-30T19:00:00Z").unwrap(),
+                original_name: None,
+                sensitivity: Some(level),
+                tags: vec![],
+            })
+        };
+        let (absent, unreadable) = (Sidecar::Absent, Sidecar::Unreadable);
+        let private = meta(Sensitivity::Private);
+        let secret = meta(Sensitivity::Secret);
+        let broken = "---\ntags: one\nsensitivity: secret\n---\n";
+        let key = "---\nSensitivity: secret\n---\n";
+        let frontmatter = Some(LabelProblem::Frontmatter { line: 2 });
+        let cases: [(&str, &[u8], &Sidecar, Option<LabelProblem>); 14] = [
+            ("a.pdf", b"x", &unreadable, Some(LabelProblem::Sidecar)),
+            (
+                "a.md",
+                broken.as_bytes(),
+                &unreadable,
+                Some(LabelProblem::Sidecar),
+            ),
+            ("a.md", broken.as_bytes(), &absent, frontmatter),
+            ("a.markdown", broken.as_bytes(), &private, frontmatter),
+            ("a.md", key.as_bytes(), &absent, Some(LabelProblem::Key)),
+            ("a.md", b"\xff\xfex\0", &absent, Some(LabelProblem::Utf16)),
+            // Secret by a label that was read.
+            ("a.md", broken.as_bytes(), &secret, None),
+            ("a.md", b"---\nsensitivity: secret\n---\n", &absent, None),
+            (
+                "a.md",
+                b"---\nsensitivity: secret\nSensitivity: secret\n---\n",
+                &absent,
+                None,
+            ),
+            // Not secret at all.
+            ("a.md", b"---\ntags: one\n---\n", &absent, None),
+            ("a.md", b"text", &private, None),
+            ("a.txt", broken.as_bytes(), &absent, None),
+            ("a.pdf", b"x", &absent, None),
+            ("a.pdf", b"x", &private, None),
+        ];
+        for (name, bytes, sidecar, expected) in cases {
+            let problem = label_problem(name, bytes, sidecar);
+            assert_eq!(problem, expected, "{name} {bytes:?} {sidecar:?}");
+            let e = extract(name, bytes, sidecar);
+            let level = sensitivity_of(e.as_ref(), sidecar);
+            if problem.is_some() {
+                assert_eq!(level, Sensitivity::Secret, "{name} {bytes:?}");
+            }
+        }
     }
 
     #[test]

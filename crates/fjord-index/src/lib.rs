@@ -21,7 +21,7 @@ use fjord_git::{Git, GitError};
 use rusqlite::{Connection, OptionalExtension, params};
 
 pub use search::{Filter, Hit, SearchOptions};
-pub use sync::{SyncReport, indexable};
+pub use sync::{SyncReport, indexable, unreadable_labels};
 
 /// Index database path relative to the vault root.
 pub const INDEX_FILE: &str = ".fjord/index.db";

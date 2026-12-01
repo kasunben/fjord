@@ -70,6 +70,7 @@ fn healthy_vault_passes() {
         "zones",
         "device",
         "lock",
+        "labels",
     ] {
         assert_eq!(check(&report, name).0, "ok", "{name}");
     }
@@ -242,7 +243,127 @@ fn git_not_installed() {
         .map(|c| c["check"].as_str().unwrap())
         .collect();
     assert!(
-        !names.contains(&"repository"),
+        !names.contains(&"repository") && !names.contains(&"labels"),
         "Git-based checks are skipped: {names:?}"
     );
+}
+
+fn write(vault: &Path, path: &str, bytes: &[u8]) {
+    let full = vault.join(path);
+    fs::create_dir_all(full.parent().unwrap()).unwrap();
+    fs::write(full, bytes).unwrap();
+}
+
+/// The message of the named check.
+fn message<'a>(report: &'a Value, name: &str) -> &'a str {
+    report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["check"] == name)
+        .unwrap_or_else(|| panic!("no {name} check in {report:#}"))["message"]
+        .as_str()
+        .unwrap()
+}
+
+#[test]
+fn files_hidden_by_unreadable_labels_are_named() {
+    let (_tmp, vault) = vault();
+    let sidecar = |level: &str| {
+        format!(
+            "{{\"id\":\"01JDX5Z0000000000000000000\",\"client\":\"cli\",\"device_id\":\"k7f3ab\",\"captured_at\":\"2026-11-30T19:00:00Z\",\"sensitivity\":\"{level}\"}}"
+        )
+    };
+    let files: [(&str, &[u8]); 8] = [
+        ("raw/cli/scan.pdf", b"zyzzyva"),
+        (
+            "wiki/dated.md",
+            b"---\ncreated: 2024-01-01\nsensitivity: secret\n---\nzyzzyva\n",
+        ),
+        ("wiki/key.md", b"---\nSensitivity: secret\n---\nzyzzyva\n"),
+        ("wiki/wide.md", b"\xff\xfez\0"),
+        // Secret on purpose, harmlessly broken, or ignored: not named.
+        ("wiki/meant.md", b"---\nsensitivity: secret\n---\nzyzzyva\n"),
+        (
+            "wiki/harmless.md",
+            b"---\ncreated: 2024-01-01\n---\nzyzzyva\n",
+        ),
+        (
+            "raw/cli/meant.md",
+            b"---\ntags: one\nsensitivity: secret\n---\n",
+        ),
+        ("wiki/.draft.md", b"---\nSensitivity: secret\n---\n"),
+    ];
+    for (path, bytes) in files {
+        write(&vault, path, bytes);
+    }
+    write(&vault, "raw/cli/scan.pdf.meta.json", b"{ \"zyzzyva\"");
+    write(
+        &vault,
+        "raw/cli/meant.md.meta.json",
+        sidecar("secret").as_bytes(),
+    );
+
+    let (out, report) = doctor(&vault);
+    assert_eq!(out.status.code(), Some(0), "a hidden file is a warning");
+    assert_eq!(report["ok"], true);
+    let lines: Vec<&str> = message(&report, "labels").lines().skip(1).collect();
+    assert_eq!(
+        lines,
+        [
+            "raw/cli/scan.pdf (its sidecar cannot be read)",
+            "wiki/dated.md (frontmatter cannot be read at line 2)",
+            "wiki/key.md (the sensitivity key is spelled differently)",
+            "wiki/wide.md (saved as UTF-16)",
+        ]
+    );
+    assert!(message(&report, "labels").starts_with("4 file(s)"));
+    for fix in ["git log -p", "`sensitivity:`", "as UTF-8"] {
+        assert_problem(&report, "labels", "warn", fix);
+    }
+    let (_, fix) = check(&report, "labels");
+    assert!(
+        !fix.unwrap().contains("capture a corrected copy"),
+        "{fix:?}"
+    );
+    // Nothing from inside a file is printed, and nothing is indexed.
+    let printed = String::from_utf8(out.stdout).unwrap();
+    assert!(!printed.contains("zyzzyva"), "{printed}");
+    assert!(!vault.join(".fjord/index.db").exists());
+
+    let text = fjord_cmd(&["--vault", vault.to_str().unwrap(), "doctor"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8(text.stdout).unwrap();
+    assert!(text.contains("! labels       4 file(s)"), "{text}");
+    assert!(
+        text.contains("\n               wiki/key.md (the sensitivity key"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_long_list_of_hidden_files_is_cut_unless_verbose() {
+    let (_tmp, vault) = vault();
+    for n in 0..13 {
+        write(
+            &vault,
+            &format!("raw/cli/{n:02}.md"),
+            b"---\nSensitivity: secret\n---\n",
+        );
+    }
+    let (_, report) = doctor(&vault);
+    let text = message(&report, "labels");
+    assert!(text.starts_with("13 file(s)"), "{text}");
+    assert!(text.contains("raw/cli/09.md") && !text.contains("raw/cli/10.md"));
+    assert!(text.ends_with("and 3 more; run fjord doctor --verbose to name them all"));
+    // Raw files are write-once, so the fix is another capture.
+    assert_problem(&report, "labels", "warn", "capture a corrected copy");
+
+    let out = fjord_cmd(&["--vault", vault.to_str().unwrap(), "-v", "doctor"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("raw/cli/12.md"), "{text}");
+    assert!(!text.contains("more; run"), "{text}");
 }

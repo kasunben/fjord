@@ -6,16 +6,21 @@ use std::{fs, path::Path, time::Duration};
 use anyhow::Result;
 use clap::Args;
 use fjord_core::{
+    extract::LabelProblem,
     manifest::{MANIFEST_FILE, Manifest},
     vault::{DEVICE_FILE, DeviceFile, LOCAL_DIR},
     zone::Zone,
 };
-use fjord_git::{Git, LockError, VaultLock};
+use fjord_git::{Git, LockError, Vault, VaultLock};
+use fjord_index::unreadable_labels;
 use serde::Serialize;
 
 use fjord_git::vault;
 
 use crate::Globals;
+
+/// Most files the `labels` check names without `--verbose`.
+const MAX_NAMED_FILES: usize = 10;
 
 /// Arguments for `fjord doctor`.
 #[derive(Debug, Args)]
@@ -143,6 +148,12 @@ fn collect(globals: &Globals) -> Vec<Check> {
     }
     if git_ok && root.join(".git").exists() {
         check_identity(&root, &mut checks);
+    }
+    let repository_ok = checks
+        .iter()
+        .any(|c| c.check == "repository" && c.status == Status::Ok);
+    if let (true, Some(manifest)) = (repository_ok, manifest) {
+        check_labels(&Vault { root, manifest }, globals.verbose, &mut checks);
     }
     checks
 }
@@ -317,6 +328,107 @@ fn check_identity(root: &Path, checks: &mut Vec<Check>) {
     }
 }
 
+/// Name the files search skips because their label cannot be read. Only
+/// paths are printed, never anything read from a file.
+fn check_labels(vault: &Vault, verbose: bool, checks: &mut Vec<Check>) {
+    let found = vault
+        .ignore_rules()
+        .map_err(anyhow::Error::new)
+        .and_then(|rules| {
+            let git = Git::at(&vault.root);
+            Ok(unreadable_labels(&git, &vault.manifest, &rules)?)
+        });
+    let found = match found {
+        Ok(found) => found,
+        Err(err) => {
+            checks.push(problem(
+                "labels",
+                Status::Warn,
+                format!("sensitivity labels could not be checked: {err}"),
+                "Fix the problem named, then run fjord doctor again",
+            ));
+            return;
+        }
+    };
+    if found.is_empty() {
+        checks.push(ok("labels", "no file is hidden by an unreadable label"));
+        return;
+    }
+
+    let mut message = format!(
+        "{} file(s) treated as secret, so not searched, because a label cannot be read:",
+        found.len()
+    );
+    let named = if verbose {
+        found.len()
+    } else {
+        found.len().min(MAX_NAMED_FILES)
+    };
+    for (path, reason) in &found[..named] {
+        message.push_str(&format!("\n{path} ({})", describe(*reason)));
+    }
+    if named < found.len() {
+        message.push_str(&format!(
+            "\nand {} more; run fjord doctor --verbose to name them all",
+            found.len() - named
+        ));
+    }
+    let raw_prefix = format!("{}/", vault.zone_dir(Zone::Raw));
+    checks.push(problem(
+        "labels",
+        Status::Warn,
+        message,
+        label_fix(&found, &raw_prefix),
+    ));
+}
+
+fn describe(problem: LabelProblem) -> String {
+    match problem {
+        LabelProblem::Sidecar => "its sidecar cannot be read".into(),
+        LabelProblem::Frontmatter { line } => {
+            format!("frontmatter cannot be read at line {line}")
+        }
+        LabelProblem::Key => "the sensitivity key is spelled differently".into(),
+        LabelProblem::Utf16 => "saved as UTF-16".into(),
+    }
+}
+
+/// How to fix the kinds of problem found. Nothing here removes a label or
+/// restores an old one unseen, which could expose a file meant to be secret.
+fn label_fix(found: &[(String, LabelProblem)], raw_prefix: &str) -> String {
+    let mut sidecar = false;
+    let (mut page, mut utf16, mut raw_content) = (false, false, false);
+    for (path, problem) in found {
+        match problem {
+            LabelProblem::Sidecar => sidecar = true,
+            _ if path.starts_with(raw_prefix) => raw_content = true,
+            LabelProblem::Utf16 => utf16 = true,
+            LabelProblem::Frontmatter { .. } | LabelProblem::Key => page = true,
+        }
+    }
+    let steps = [
+        (
+            sidecar,
+            "Make each <file>.meta.json a valid sidecar file with the sensitivity you want (`git log -p -- <file>.meta.json` shows earlier versions); if a newer Fjord wrote it, update Fjord.",
+        ),
+        (
+            page,
+            "Make each page's frontmatter valid, with `sensitivity:` set to public, internal, private or secret.",
+        ),
+        (utf16, "Save each UTF-16 page as UTF-8."),
+        (
+            raw_content,
+            "Raw files are never edited: capture a corrected copy of each.",
+        ),
+    ];
+    let wanted: Vec<&str> = steps
+        .iter()
+        .filter(|(needed, _)| *needed)
+        .map(|(_, step)| *step)
+        .collect();
+    wanted.join(" ")
+}
+
 fn print_text(report: &Report, quiet: bool) {
     for c in &report.checks {
         if quiet && c.status == Status::Ok {
@@ -327,7 +439,8 @@ fn print_text(report: &Report, quiet: bool) {
             Status::Warn => "!",
             Status::Fail => "✗",
         };
-        println!("{mark} {:<12} {}", c.check, c.message);
+        let message = c.message.replace('\n', &format!("\n  {:<12} ", ""));
+        println!("{mark} {:<12} {message}", c.check);
         if let Some(fix) = &c.fix {
             println!("  {:<12} Fix: {fix}", "");
         }

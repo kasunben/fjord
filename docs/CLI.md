@@ -179,7 +179,8 @@ Check Git, Git filters, keychain access, the index, the remote and backups, and 
 1 problem(s) to fix, 1 warning(s).
 ```
 
-* Checks today: `git` (installed), `vault` (found), `manifest` (`fjord.json` valid), `repository` (a Git repository), `local-state` (`.fjord/` exists and is ignored by Git), `zones` (folders exist), `device` (this device's ID is valid and listed), `lock` (no other writer) and `identity` (Git name and email). Later milestones add Git filters, keychain, index, remote and backup checks.
+* Checks today: `git` (installed), `vault` (found), `manifest` (`fjord.json` valid), `repository` (a Git repository), `local-state` (`.fjord/` exists and is ignored by Git), `zones` (folders exist), `device` (this device's ID is valid and listed), `lock` (no other writer), `identity` (Git name and email) and `labels` (no file is hidden by a label that cannot be read). Later milestones add Git filters, keychain, index, remote and backup checks.
+* `labels` warns about files that count as `secret`, and so are not searched, only because their label cannot be read: a broken raw sidecar, broken frontmatter that may say `secret`, another spelling of the `sensitivity` key, or UTF-16 Markdown (`SPEC.md` §6.4, §6.5). Files labelled `secret` in a readable way are not listed. It names the first 10 paths (all of them with `--verbose`), each with its reason, and prints nothing read from inside a file. It reads the working tree and neither builds nor changes the index.
 * Each check is `✓` ok, `!` a warning or `✗` a problem, and every warning or problem comes with a fix. Checks that depend on a failed one are skipped.
 * Exits 1 if any check fails; warnings alone exit 0. `-q` shows only warnings and problems.
 * `--json` prints `{ok, checks: [{check, status, message, fix}]}` with `status` one of `ok`, `warn`, `fail`; checks may be added later.
