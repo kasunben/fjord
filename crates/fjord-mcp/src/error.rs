@@ -47,6 +47,8 @@ pub struct ToolError {
     pub code: ErrorCode,
     /// What went wrong, for people.
     pub message: String,
+    /// Not sent to clients; see [`ToolError::is_busy`].
+    busy: bool,
 }
 
 impl ToolError {
@@ -55,7 +57,20 @@ impl ToolError {
         Self {
             code,
             message: message.into(),
+            busy: false,
         }
+    }
+
+    /// Whether this only means someone else was writing for as long as we
+    /// would wait. Clients see a `conflict`; the command line tells it from
+    /// other conflicts by this.
+    pub fn is_busy(&self) -> bool {
+        self.busy
+    }
+
+    fn busy_if(mut self, busy: bool) -> Self {
+        self.busy = busy;
+        self
     }
 
     /// An `internal` error.
@@ -98,7 +113,9 @@ impl From<fjord_git::LockError> for ToolError {
     fn from(e: fjord_git::LockError) -> Self {
         match e {
             // Another writer has the vault: worth trying again.
-            fjord_git::LockError::Held { .. } => Self::new(ErrorCode::Conflict, e.to_string()),
+            fjord_git::LockError::Held { .. } => {
+                Self::new(ErrorCode::Conflict, e.to_string()).busy_if(true)
+            }
             fjord_git::LockError::Io(_) => Self::internal(e.to_string()),
         }
     }
@@ -112,16 +129,21 @@ impl From<fjord_git::VaultError> for ToolError {
 
 impl From<fjord_git::GitError> for ToolError {
     fn from(e: fjord_git::GitError) -> Self {
-        Self::new(git_code(&e), e.to_string())
+        Self::new(git_code(&e), e.to_string()).busy_if(git_busy(&e))
     }
 }
 
 fn git_code(e: &fjord_git::GitError) -> ErrorCode {
-    match e {
-        // Another writer has Git's index: worth trying again.
-        fjord_git::GitError::Busy { .. } => ErrorCode::Conflict,
-        _ => ErrorCode::Internal,
+    // Another writer has Git's index: worth trying again.
+    if git_busy(e) {
+        ErrorCode::Conflict
+    } else {
+        ErrorCode::Internal
     }
+}
+
+fn git_busy(e: &fjord_git::GitError) -> bool {
+    matches!(e, fjord_git::GitError::Busy { .. })
 }
 
 impl From<fjord_index::IndexError> for ToolError {
@@ -140,7 +162,8 @@ impl From<fjord_git::capture::CaptureError> for ToolError {
             E::Commit(ref git) => git_code(git),
             E::Vault(_) | E::Io { .. } => ErrorCode::Internal,
         };
-        Self::new(code, e.to_string())
+        let busy = matches!(&e, E::Commit(git) if git_busy(git));
+        Self::new(code, e.to_string()).busy_if(busy)
     }
 }
 
@@ -155,7 +178,8 @@ impl From<fjord_git::wiki::WriteError> for ToolError {
             E::Git(ref git) => git_code(git),
             E::Vault(_) | E::Io { .. } => ErrorCode::Internal,
         };
-        Self::new(code, e.to_string())
+        let busy = matches!(&e, E::Git(git) if git_busy(git));
+        Self::new(code, e.to_string()).busy_if(busy)
     }
 }
 
@@ -171,5 +195,19 @@ mod tests {
         assert_eq!(value["error"]["code"], "invalid_argument");
         assert_eq!(value["error"]["message"], "bad cursor");
         assert_eq!(ToolError::not_found("page").message, "page not found");
+    }
+
+    #[test]
+    fn waiting_out_another_writer_is_marked_busy_but_sent_as_a_conflict() {
+        let locked: ToolError = fjord_git::GitError::Busy {
+            lock: ".git/index.lock".into(),
+            waited: std::time::Duration::ZERO,
+        }
+        .into();
+        assert!(locked.is_busy());
+        let sent = locked.into_result().structured_content.unwrap();
+        assert_eq!(sent["error"]["code"], "conflict");
+        assert_eq!(sent["error"].as_object().unwrap().len(), 2);
+        assert!(!ToolError::new(ErrorCode::Conflict, "changed").is_busy());
     }
 }

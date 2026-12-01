@@ -95,12 +95,38 @@ pub struct Source {
     pub original_name: Option<String>,
 }
 
-/// Read a note.
+/// Read a note, its text in parts of at most [`MAX_READ_BYTES`].
 pub fn read(context: &Context, args: ReadArgs) -> Result<Note, ToolError> {
     context.guard(Tool::Read)?;
     let offset = cursor::decode(args.cursor.as_deref())?;
+    let mut note = load(context, args.path, args.id)?;
+    match note.content.take() {
+        Some(text) => {
+            let (part, next) = slice(&text, offset)?;
+            note.content = Some(part.to_string());
+            note.next_cursor = next.map(cursor::encode);
+        }
+        None if offset == 0 => {}
+        None => return Err(invalid("the cursor is not valid for this note")),
+    }
+    Ok(note)
+}
+
+/// The same note with all of its text at once, for a caller with no message
+/// size to keep to, such as the command line. Give `path` or `id`.
+pub fn read_whole(
+    context: &Context,
+    path: Option<String>,
+    id: Option<String>,
+) -> Result<Note, ToolError> {
+    context.guard(Tool::Read)?;
+    load(context, path, id)
+}
+
+/// The note at `path` or with `id`, text uncut. The caller checks the preset.
+fn load(context: &Context, path: Option<String>, id: Option<String>) -> Result<Note, ToolError> {
     let vault = context.vault()?;
-    let path = match (args.path, args.id) {
+    let path = match (path, id) {
         (Some(path), None) => path,
         (None, Some(id)) => path_of(context, &vault, &id)?,
         _ => return Err(invalid("give either path or id")),
@@ -128,15 +154,9 @@ pub fn read(context: &Context, args: ReadArgs) -> Result<Note, ToolError> {
     };
     let name = path.rsplit('/').next().unwrap_or(&path);
     let extracted = extract(name, &bytes, &sidecar);
-    let text = kind_of(name).and_then(|_| std::str::from_utf8(&bytes).ok());
-    let (content, next_cursor) = match text {
-        Some(text) => {
-            let (part, next) = slice(text, offset)?;
-            (Some(part.to_string()), next.map(cursor::encode))
-        }
-        None if offset == 0 => (None, None),
-        None => return Err(invalid("the cursor is not valid for this note")),
-    };
+    let content = kind_of(name)
+        .and_then(|_| std::str::from_utf8(&bytes).ok())
+        .map(str::to_string);
 
     let (title, id, note_type, tags, sensitivity, date) = match extracted {
         Some(e) => (e.title, e.id, e.note_type, e.tags, e.sensitivity, e.date),
@@ -171,7 +191,7 @@ pub fn read(context: &Context, args: ReadArgs) -> Result<Note, ToolError> {
             original_name: s.original_name.clone(),
         }),
         content,
-        next_cursor,
+        next_cursor: None,
         path,
     })
 }

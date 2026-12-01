@@ -29,7 +29,7 @@ use crate::error::{ErrorCode, ToolError};
 
 pub use capture::{CaptureArgs, Captured, SensitivityName, capture};
 pub use list::{ListArgs, ListItem, list};
-pub use read::{MAX_READ_BYTES, Note, ReadArgs, Source, read};
+pub use read::{MAX_READ_BYTES, Note, ReadArgs, Source, read, read_whole};
 pub use search::{SearchArgs, SearchHit, search};
 pub use status::{StatusArgs, status};
 pub use wiki_write::{PageWritten, WikiWriteArgs, wiki_write};
