@@ -8,6 +8,7 @@ pub mod capture;
 pub mod ids;
 mod lock;
 pub mod paths;
+pub mod sidecar;
 pub mod status;
 pub mod vault;
 pub mod wiki;

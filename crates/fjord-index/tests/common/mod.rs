@@ -46,7 +46,10 @@ impl Vault {
             git,
         };
         v.write("stdin/cli/a.md", "alpha");
-        v.write("stdin/cli/a.md.meta.json", "{}");
+        v.write(
+            "stdin/cli/a.md.meta.json",
+            r#"{"id":"01JDX5Z0000000000000000001","client":"cli","device_id":"k7f3ab","captured_at":"2026-11-30T19:00:00Z"}"#,
+        );
         v.write("wiki/concepts/b.md", "# Beta");
         v.write("wiki/c.md", "gamma");
         v.write("out/report.pdf", "%PDF");

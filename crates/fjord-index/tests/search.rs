@@ -449,3 +449,111 @@ fn symlinks_are_never_followed() {
         assert!(index.document(path).unwrap().is_none(), "{path}");
     }
 }
+
+/// A readable sidecar saying `level`.
+fn sidecar(level: &str) -> String {
+    format!(
+        "{{\"id\":\"01JDX5Z0000000000000000002\",\"client\":\"cli\",\"device_id\":\"k7f3ab\",\"captured_at\":\"2026-11-30T19:00:00Z\",\"sensitivity\":\"{level}\"}}"
+    )
+}
+
+fn assert_hidden(index: &Index, path: &str) {
+    let doc = index.document(path).unwrap().unwrap();
+    assert_eq!(doc.sensitivity, Sensitivity::Secret, "{path}");
+    assert!(!doc.searchable, "{path}");
+    assert_eq!((doc.title, doc.id, doc.date), (None, None, None), "{path}");
+    assert!(doc.tags.is_empty(), "{path}");
+}
+
+#[test]
+fn raw_files_with_unreadable_sidecars_are_not_indexed() {
+    let (v, mut index) = fjord_vault();
+    let cut_short = sidecar("secret").replace('}', "");
+    let new_field = sidecar("secret").replace('}', ",\"extra\":1}");
+    let bad_level = sidecar("secrt");
+    let bad_tag = sidecar("secret").replace('}', ",\"tags\":[\"two words\"]}");
+    let merge = format!("<<<<<<< ours\n{}\n=======\n", sidecar("secret"));
+    let sidecars: [(&str, &[u8]); 7] = [
+        ("cut", cut_short.as_bytes()),
+        ("field", new_field.as_bytes()),
+        ("level", bad_level.as_bytes()),
+        ("tag", bad_tag.as_bytes()),
+        ("merge", merge.as_bytes()),
+        ("bytes", b"\xff\xfe{"),
+        ("empty", b""),
+    ];
+    // A text file claiming to be public, and a file Fjord cannot read.
+    let content = |name: &str| format!("---\nsensitivity: public\n---\nzyzzyva {name}\n");
+    let mut raw = Vec::new();
+    for (name, bytes) in sidecars {
+        for path in [
+            format!("stdin/cli/{name}.md"),
+            format!("stdin/cli/{name}.pdf"),
+        ] {
+            v.write(&path, &content(&path));
+            fs::write(v.root().join(format!("{path}.meta.json")), bytes).unwrap();
+            raw.push(path);
+        }
+    }
+    v.write("stdin/cli/folder.md", &content("folder"));
+    fs::create_dir(v.root().join("stdin/cli/folder.md.meta.json")).unwrap();
+    raw.push("stdin/cli/folder.md".into());
+    #[cfg(unix)]
+    {
+        v.write("stdin/cli/link.md", &content("link"));
+        v.write("elsewhere.json", &sidecar("public"));
+        std::os::unix::fs::symlink(
+            v.root().join("elsewhere.json"),
+            v.root().join("stdin/cli/link.md.meta.json"),
+        )
+        .unwrap();
+        raw.push("stdin/cli/link.md".into());
+    }
+    v.sync(&mut index);
+
+    let found = index.search("zyzzyva", &SearchOptions::default()).unwrap();
+    assert!(found.is_empty(), "{:?}", paths(&found));
+    for path in &raw {
+        assert_hidden(&index, path);
+    }
+    for entry in fs::read_dir(v.root().join(CACHE_DIR)).unwrap() {
+        let text = fs::read_to_string(entry.unwrap().path()).unwrap();
+        assert!(!text.contains("zyzzyva"), "{text}");
+    }
+}
+
+#[test]
+fn sidecar_changes_git_does_not_report_take_effect() {
+    let (v, mut index) = fjord_vault();
+    let level = |index: &Index, path: &str| index.document(path).unwrap().unwrap().sensitivity;
+    v.write(".gitignore", ".fjord/\nstdin/cli/hidden.txt.meta.json\n");
+    v.write("stdin/cli/hidden.txt", "zyzzyva");
+    v.write("stdin/cli/hidden.txt.meta.json", &sidecar("secret"));
+    v.write("stdin/cli/bare.txt", "quokka");
+    v.sync(&mut index);
+    // A sidecar Git ignores still labels its file.
+    assert_eq!(level(&index, "stdin/cli/hidden.txt"), Sensitivity::Secret);
+    // A file without a sidecar is unlabelled.
+    assert_eq!(level(&index, "stdin/cli/bare.txt"), Sensitivity::Private);
+    assert!(v.sync(&mut index).is_empty(), "nothing changed");
+
+    v.write("stdin/cli/hidden.txt.meta.json", &sidecar("internal"));
+    fs::create_dir(v.root().join("stdin/cli/bare.txt.meta.json")).unwrap();
+    v.sync(&mut index);
+    assert_eq!(level(&index, "stdin/cli/hidden.txt"), Sensitivity::Internal);
+    assert_hidden(&index, "stdin/cli/bare.txt");
+
+    fs::remove_dir(v.root().join("stdin/cli/bare.txt.meta.json")).unwrap();
+    v.sync(&mut index);
+    assert_eq!(level(&index, "stdin/cli/bare.txt"), Sensitivity::Private);
+}
+
+#[test]
+fn a_name_too_long_to_have_a_sidecar_is_unlabelled() {
+    let (v, mut index) = fjord_vault();
+    let path = format!("stdin/cli/{}.txt", "n".repeat(246));
+    v.write(&path, "zyzzyva");
+    v.sync(&mut index);
+    let found = index.search("zyzzyva", &SearchOptions::default()).unwrap();
+    assert_eq!(paths(&found), [path.as_str()]);
+}

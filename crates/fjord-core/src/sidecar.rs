@@ -53,6 +53,48 @@ pub struct RawSidecar {
     pub tags: Vec<String>,
 }
 
+/// What there is beside a raw file, where its sidecar belongs.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Sidecar {
+    /// Nothing: the raw file is unlabelled.
+    #[default]
+    Absent,
+    /// Something that cannot be read as a sidecar. Its label is unknown, so
+    /// the raw file counts as `secret`.
+    Unreadable,
+    /// A readable sidecar.
+    Read(RawSidecar),
+}
+
+impl Sidecar {
+    /// Read the bytes of a sidecar file.
+    pub fn from_bytes(bytes: &[u8]) -> Self {
+        core::str::from_utf8(bytes)
+            .ok()
+            .and_then(|text| RawSidecar::from_json(text).ok())
+            .map_or(Self::Unreadable, Self::Read)
+    }
+
+    /// The metadata, when there is a readable sidecar.
+    pub fn metadata(&self) -> Option<&RawSidecar> {
+        match self {
+            Self::Read(metadata) => Some(metadata),
+            Self::Absent | Self::Unreadable => None,
+        }
+    }
+
+    /// The lowest level the raw file may have because of its sidecar: the
+    /// label (`private` when unlabelled), `secret` when the sidecar cannot be
+    /// read, and `None` when there is none.
+    pub fn sensitivity(&self) -> Option<Sensitivity> {
+        match self {
+            Self::Absent => None,
+            Self::Unreadable => Some(Sensitivity::Secret),
+            Self::Read(metadata) => Some(metadata.effective_sensitivity()),
+        }
+    }
+}
+
 impl RawSidecar {
     /// Parse and validate a sidecar.
     pub fn from_json(text: &str) -> Result<Self, ManifestError> {
@@ -150,6 +192,32 @@ mod tests {
         .unwrap();
         assert_eq!(s.effective_sensitivity(), Sensitivity::Private);
         assert!(s.tags.is_empty());
+    }
+
+    #[test]
+    fn only_a_readable_sidecar_can_lower_the_level_from_secret() {
+        let json = sample().to_json_pretty();
+        let read = Sidecar::from_bytes(json.as_bytes());
+        assert_eq!(read, Sidecar::Read(sample()));
+        assert_eq!(read.sensitivity(), Some(Sensitivity::Internal));
+        assert_eq!(Sidecar::Absent.sensitivity(), None);
+        let field = json.replacen('{', "{\"Sensitivity\": \"secret\",", 1);
+        let level = json.replace("internal", "secrt");
+        let marked = format!("\u{feff}{json}");
+        for bytes in [
+            &b""[..],
+            b"{}",
+            b"\xff\xfe",
+            &json.as_bytes()[..json.len() / 2],
+            field.as_bytes(),
+            level.as_bytes(),
+            marked.as_bytes(),
+        ] {
+            let sidecar = Sidecar::from_bytes(bytes);
+            assert_eq!(sidecar, Sidecar::Unreadable);
+            assert_eq!(sidecar.sensitivity(), Some(Sensitivity::Secret));
+            assert_eq!(sidecar.metadata(), None);
+        }
     }
 
     #[test]

@@ -428,3 +428,36 @@ async fn unreadable_secret_pages_are_listed_as_secret_and_not_searched() {
         assert_eq!(read["sensitivity"], "secret", "{read}");
     }
 }
+
+#[tokio::test]
+async fn raw_files_with_unreadable_sidecars_are_secret() {
+    let vault = Vault::new();
+    for path in ["stdin/cli/broken.md", "stdin/cli/broken.pdf"] {
+        vault.write(path, "zyzzyva\n");
+        vault.write(
+            &format!("{path}.meta.json"),
+            &format!("{{\"id\":\"{RAW_ID}\",\"sensitivity\":\"secret\""),
+        );
+    }
+    let client = vault.client(Preset::Owner).await;
+
+    let found = client
+        .ok("fjord_search", json!({ "query": "zyzzyva" }))
+        .await;
+    assert!(paths(&found).is_empty(), "{found}");
+    let listed = client.ok("fjord_list", json!({ "zones": ["raw"] })).await;
+    for path in ["stdin/cli/broken.md", "stdin/cli/broken.pdf"] {
+        let item = listed["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["path"] == path)
+            .unwrap();
+        assert_eq!(item["sensitivity"], "secret", "{item}");
+        let read = client.ok("fjord_read", json!({ "path": path })).await;
+        assert_eq!(read["sensitivity"], "secret", "{read}");
+        for absent in ["id", "source", "date"] {
+            assert!(read.get(absent).is_none(), "{absent}: {read}");
+        }
+    }
+}

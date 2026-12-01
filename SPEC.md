@@ -1,6 +1,6 @@
 # FJORD — Technical Specification
 
-> **Spec Version:** 0.1.3
+> **Spec Version:** 0.1.4
 > **Status:** Draft. Becomes `1.0.0` once the baseline is agreed.
 > **Target Audience:** Human engineers and autonomous coding agents
 > **Delivery Plan:** [`docs/ROADMAP.md`](docs/ROADMAP.md) and [`docs/epics/`](docs/epics/)
@@ -227,6 +227,7 @@ Secrets (tokens, API keys, the user word list) never go in `fjord.json`. They li
 * **File naming:** `<raw>/<client>/<YYYYMMDDTHHMMSSZ>-<device_id>[-<slug>][-<n>].<ext>`. The slug is omitted when encryption is on (§7.7). Names are claimed with exclusive create, so nothing is ever overwritten; when a name is taken, a counter `-<n>` (from 2) is added.
 * **Captured over MCP:** the content travels in the call (text or base64), never as a path on the server, and is stored in `<raw>/mcp/`. The server chooses the folder; a tool argument cannot. A capture is refused if its folder is reached through a symlink.
 * **Sidecar:** each raw file has `<name>.meta.json` holding `id` (ULID), `client`, `device_id`, `captured_at` (RFC 3339), `original_name` (encrypted), `sensitivity`, `tags`. Sidecars are strict JSON: unknown fields are rejected, and only `original_name`, `sensitivity` and `tags` are optional (absent sensitivity means `private`).
+* **Unreadable sidecar:** a raw file counts as `secret` when something is at its sidecar's path that cannot be read as a sidecar: invalid by the rules above (an unknown field or level included, so also one written by a newer version with new fields), not UTF-8, a symlink or folder, or unreadable on disk. Nothing is taken from such a sidecar: no id, capture details or tags. A raw file with **no** sidecar is simply unlabelled (`private`), so files added by hand stay searchable. A sidecar that Git ignores is still read.
 
 ### 6.5 Wiki Note Format
 Wiki pages are Markdown with YAML frontmatter:
@@ -554,3 +555,4 @@ Before a milestone is marked complete, automated tests MUST verify the criteria 
 | 0.1.1 | 2026-11-30 | CLI review settled; command reference moved to `docs/CLI.md`; `fjord service` added to the MVP. |
 | 0.1.2 | 2026-12-01 | MVP tool behaviour: read, wiki write and MCP capture rules; search filters and index metadata; symlinks never followed; raw content cannot lower its captured sensitivity; owner-only limit for content tools. |
 | 0.1.3 | 2026-12-01 | Pages whose frontmatter or label key cannot be read stay `secret` when they may be labelled so; byte order marks ignored; deleted index data overwritten. |
+| 0.1.4 | 2026-12-01 | A raw file whose sidecar cannot be read counts as `secret`. |

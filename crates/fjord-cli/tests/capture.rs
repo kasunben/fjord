@@ -93,6 +93,25 @@ fn captures_a_file_with_sidecar() {
 }
 
 #[test]
+fn a_blank_file_name_still_gives_a_readable_sidecar() {
+    let (tmp, vault) = vault();
+    let src = tmp.path().join("   ");
+    fs::write(&src, "hello").unwrap();
+    let out = fjord(&[
+        "--vault",
+        v(&vault),
+        "capture",
+        v(&src),
+        "--sensitivity",
+        "internal",
+    ]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let sidecar = sidecar_for(&raw_files(&vault, "cli")[0]);
+    assert_eq!(sidecar.original_name, None);
+    assert_eq!(sidecar.sensitivity, Some(Sensitivity::Internal));
+}
+
+#[test]
 fn finds_vault_from_a_subfolder() {
     let (_tmp, vault) = vault();
     let out = fjord_cmd(&["capture", "--text", "hello"])

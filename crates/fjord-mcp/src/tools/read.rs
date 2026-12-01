@@ -5,16 +5,13 @@ use std::fs;
 use fjord_core::{
     access::{Sensitivity, Tool},
     capture::split_name,
-    extract::{extract, kind_of},
+    extract::{extract, kind_of, sensitivity_of},
     id::is_ulid,
-    sidecar::{RawSidecar, sidecar_path},
+    sidecar::Sidecar,
     time::Timestamp,
     zone::Zone,
 };
-use fjord_git::{
-    Vault,
-    paths::{check_target, is_plain_file},
-};
+use fjord_git::{Vault, paths::check_target, sidecar::read_sidecar};
 use fjord_index::indexable;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -124,13 +121,13 @@ pub fn read(context: &Context, args: ReadArgs) -> Result<Note, ToolError> {
         .map_err(|e| ToolError::new(ErrorCode::Internal, format!("cannot read {path}: {e}")))?;
     // Hash exactly the bytes returned, so base_hash matches what was read.
     let hash = context.git.blob_oid_of(&path, &bytes)?;
-    let sidecar = (zone == Zone::Raw)
-        .then(|| sidecar_path(&path))
-        .filter(|meta| is_plain_file(&vault.root, meta))
-        .and_then(|meta| fs::read_to_string(vault.root.join(meta)).ok())
-        .and_then(|text| RawSidecar::from_json(&text).ok());
+    let sidecar = if zone == Zone::Raw {
+        read_sidecar(&vault.root, &path)
+    } else {
+        Sidecar::Absent
+    };
     let name = path.rsplit('/').next().unwrap_or(&path);
-    let extracted = extract(name, &bytes, sidecar.as_ref());
+    let extracted = extract(name, &bytes, &sidecar);
     let text = kind_of(name).and_then(|_| std::str::from_utf8(&bytes).ok());
     let (content, next_cursor) = match text {
         Some(text) => {
@@ -144,19 +141,16 @@ pub fn read(context: &Context, args: ReadArgs) -> Result<Note, ToolError> {
     let (title, id, note_type, tags, sensitivity, date) = match extracted {
         Some(e) => (e.title, e.id, e.note_type, e.tags, e.sensitivity, e.date),
         None => {
-            let original = sidecar.as_ref().and_then(|s| s.original_name.as_deref());
-            let title = split_name(original.unwrap_or(name)).0.to_string();
-            match &sidecar {
-                Some(s) => (
-                    title,
-                    Some(s.id.clone()),
-                    None,
-                    s.tags.clone(),
-                    s.effective_sensitivity(),
-                    Some(s.captured_at.clone()),
-                ),
-                None => (title, None, None, Vec::new(), Sensitivity::default(), None),
-            }
+            let metadata = sidecar.metadata();
+            let original = metadata.and_then(|s| s.original_name.as_deref());
+            (
+                split_name(original.unwrap_or(name)).0.to_string(),
+                metadata.map(|s| s.id.clone()),
+                None,
+                metadata.map(|s| s.tags.clone()).unwrap_or_default(),
+                sensitivity_of(None, &sidecar),
+                metadata.map(|s| s.captured_at.clone()),
+            )
         }
     };
 
@@ -170,11 +164,11 @@ pub fn read(context: &Context, args: ReadArgs) -> Result<Note, ToolError> {
         tags,
         sensitivity,
         date,
-        source: sidecar.map(|s| Source {
-            client: s.client,
-            device_id: s.device_id,
-            captured_at: s.captured_at,
-            original_name: s.original_name,
+        source: sidecar.metadata().map(|s| Source {
+            client: s.client.clone(),
+            device_id: s.device_id.clone(),
+            captured_at: s.captured_at.clone(),
+            original_name: s.original_name.clone(),
         }),
         content,
         next_cursor,

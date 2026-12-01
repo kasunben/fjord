@@ -15,7 +15,7 @@ use crate::{
     access::Sensitivity,
     capture::split_name,
     note::{Frontmatter, WikiNote, may_be_labelled_secret},
-    sidecar::RawSidecar,
+    sidecar::Sidecar,
     time::Timestamp,
 };
 
@@ -32,8 +32,9 @@ pub struct Extracted {
     /// Tags from frontmatter or the raw sidecar.
     pub tags: Vec<String>,
     /// Sensitivity from frontmatter or the raw sidecar (`private` if none).
-    /// For a raw file with both, the stricter label. `secret` when a Markdown
-    /// file has a label that cannot be read and may say so.
+    /// For a raw file with both, the stricter label. `secret` when the
+    /// sidecar cannot be read, or when a Markdown file has a label that cannot
+    /// be read and may say so.
     pub sensitivity: Sensitivity,
     /// Id from the raw sidecar, else from frontmatter.
     pub id: Option<String>,
@@ -66,9 +67,19 @@ pub fn kind_of(file_name: &str) -> Option<Kind> {
     }
 }
 
-/// Extract text from a file. `sidecar` is the raw file's sidecar, if any.
-/// Returns `None` for unsupported file types.
-pub fn extract(file_name: &str, bytes: &[u8], sidecar: Option<&RawSidecar>) -> Option<Extracted> {
+/// The sensitivity to enforce on a file, given what [`extract`] returned for
+/// it. A file whose text cannot be extracted has only its sidecar's level.
+pub fn sensitivity_of(extracted: Option<&Extracted>, sidecar: &Sidecar) -> Sensitivity {
+    extracted
+        .map(|e| e.sensitivity)
+        .or_else(|| sidecar.sensitivity())
+        .unwrap_or_default()
+}
+
+/// Extract text from a file. `sidecar` is what a raw file has beside it, and
+/// [`Sidecar::Absent`] for other files. Returns `None` for unsupported file
+/// types.
+pub fn extract(file_name: &str, bytes: &[u8], sidecar: &Sidecar) -> Option<Extracted> {
     let kind = kind_of(file_name)?;
     let text = String::from_utf8_lossy(bytes);
     let (stem, _) = split_name(file_name);
@@ -105,7 +116,8 @@ pub fn extract(file_name: &str, bytes: &[u8], sidecar: Option<&RawSidecar>) -> O
         ),
     };
 
-    if let Some(meta) = sidecar {
+    let metadata = sidecar.metadata();
+    if let Some(meta) = metadata {
         if title.is_none() {
             title = meta
                 .original_name
@@ -117,9 +129,10 @@ pub fn extract(file_name: &str, bytes: &[u8], sidecar: Option<&RawSidecar>) -> O
                 tags.push(tag.clone());
             }
         }
-        // Raw content is data: a label inside it can raise the sensitivity
-        // chosen at capture, never lower it.
-        let captured = meta.effective_sensitivity();
+    }
+    // Raw content is data: a label inside it can raise the sensitivity
+    // chosen at capture, never lower it.
+    if let Some(captured) = sidecar.sensitivity() {
         sensitivity = Some(sensitivity.map_or(captured, |own| own.max(captured)));
     }
     // The labels of a UTF-16 page cannot be read at all.
@@ -135,9 +148,9 @@ pub fn extract(file_name: &str, bytes: &[u8], sidecar: Option<&RawSidecar>) -> O
         body,
         tags,
         sensitivity: sensitivity.unwrap_or_default(),
-        id: sidecar.map(|s| s.id.clone()).or(front.id),
+        id: metadata.map(|s| s.id.clone()).or(front.id),
         note_type: front.note_type,
-        date: sidecar
+        date: metadata
             .map(|s| s.captured_at.clone())
             .or(front.updated)
             .or(front.created),
@@ -219,7 +232,7 @@ fn label(path: &str, value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::time::Timestamp;
+    use crate::{sidecar::RawSidecar, time::Timestamp};
     use alloc::vec;
 
     #[test]
@@ -229,13 +242,13 @@ mod tests {
         assert_eq!(kind_of("a.json"), Some(Kind::Json));
         assert_eq!(kind_of("a.pdf"), None);
         assert_eq!(kind_of("README"), None);
-        assert!(extract("scan.pdf", b"%PDF", None).is_none());
+        assert!(extract("scan.pdf", b"%PDF", &Sidecar::Absent).is_none());
     }
 
     #[test]
     fn markdown_with_frontmatter() {
         let page = "---\ntitle: Rust Ownership\ntags: [rust]\nsensitivity: internal\n---\n# Heading\nBorrowing rules.\n";
-        let e = extract("ownership.md", page.as_bytes(), None).unwrap();
+        let e = extract("ownership.md", page.as_bytes(), &Sidecar::Absent).unwrap();
         assert_eq!(e.title, "Rust Ownership");
         assert_eq!(e.body, "# Heading\nBorrowing rules.\n");
         assert_eq!(e.tags, ["rust"]);
@@ -244,18 +257,23 @@ mod tests {
 
     #[test]
     fn markdown_titles_fall_back() {
-        let e = extract("x.md", b"intro\n# The Heading\n", None).unwrap();
+        let e = extract("x.md", b"intro\n# The Heading\n", &Sidecar::Absent).unwrap();
         assert_eq!(e.title, "The Heading");
-        let e = extract("x.md", b"just a line\n", None).unwrap();
+        let e = extract("x.md", b"just a line\n", &Sidecar::Absent).unwrap();
         assert_eq!(e.title, "just a line");
-        let e = extract("my-note.md", b"", None).unwrap();
+        let e = extract("my-note.md", b"", &Sidecar::Absent).unwrap();
         assert_eq!(e.title, "my-note");
         assert_eq!(e.sensitivity, Sensitivity::Private);
     }
 
     #[test]
     fn broken_frontmatter_is_still_text() {
-        let e = extract("x.md", b"---\ncreated: 2024-01-01\n---\n# Kept\n", None).unwrap();
+        let e = extract(
+            "x.md",
+            b"---\ncreated: 2024-01-01\n---\n# Kept\n",
+            &Sidecar::Absent,
+        )
+        .unwrap();
         assert!(e.body.contains("# Kept"));
         assert_eq!(e.title, "Kept");
         assert_eq!(e.sensitivity, Sensitivity::Private);
@@ -269,15 +287,15 @@ mod tests {
             "---\nsensitivity: secrt\n---\n# Bank\n",
             "---\nsensitivity: secret\n# Bank\n",
         ] {
-            let e = extract("x.md", page.as_bytes(), None).unwrap();
+            let e = extract("x.md", page.as_bytes(), &Sidecar::Absent).unwrap();
             assert_eq!(e.sensitivity, Sensitivity::Secret, "{page:?}");
         }
         // A broken page is never less than private, whatever it says.
         let page = b"---\ntags: one\nsensitivity: public\n---\n";
-        let e = extract("x.md", page, None).unwrap();
+        let e = extract("x.md", page, &Sidecar::Absent).unwrap();
         assert_eq!(e.sensitivity, Sensitivity::Private);
         for mark in [[0xff, 0xfe], [0xfe, 0xff]] {
-            let e = extract("x.md", &[mark[0], mark[1], b'x', 0], None).unwrap();
+            let e = extract("x.md", &[mark[0], mark[1], b'x', 0], &Sidecar::Absent).unwrap();
             assert_eq!(e.sensitivity, Sensitivity::Secret);
         }
     }
@@ -287,7 +305,7 @@ mod tests {
         let e = extract(
             "data.json",
             br#"{"city":"Oslo","trip":{"days":3,"tags":["fjord","hike"]}}"#,
-            None,
+            &Sidecar::Absent,
         )
         .unwrap();
         assert_eq!(
@@ -295,9 +313,9 @@ mod tests {
             "city: Oslo\ntrip.days: 3\ntrip.tags: fjord\ntrip.tags: hike"
         );
         assert_eq!(e.title, "data");
-        let e = extract("trip.json", br#"{"name":"Oslo weekend"}"#, None).unwrap();
+        let e = extract("trip.json", br#"{"name":"Oslo weekend"}"#, &Sidecar::Absent).unwrap();
         assert_eq!(e.title, "Oslo weekend");
-        let e = extract("bad.json", b"{not json", None).unwrap();
+        let e = extract("bad.json", b"{not json", &Sidecar::Absent).unwrap();
         assert_eq!(e.body, "{not json");
         assert_eq!(e.title, "bad");
     }
@@ -313,7 +331,12 @@ mod tests {
             sensitivity: Some(Sensitivity::Secret),
             tags: vec!["errands".into()],
         };
-        let e = extract("20261130T190000Z-k7f3.txt", b"milk\neggs", Some(&meta)).unwrap();
+        let e = extract(
+            "20261130T190000Z-k7f3.txt",
+            b"milk\neggs",
+            &Sidecar::Read(meta.clone()),
+        )
+        .unwrap();
         assert_eq!(e.title, "Shopping List");
         assert_eq!(e.tags, ["errands"]);
         assert_eq!(e.sensitivity, Sensitivity::Secret);
@@ -329,7 +352,7 @@ mod tests {
             "sensitivity: public\nSensitivity: secret",
         ] {
             let page = format!("---\n{front}\n---\n");
-            let e = extract("x.md", page.as_bytes(), None).unwrap();
+            let e = extract("x.md", page.as_bytes(), &Sidecar::Absent).unwrap();
             assert_eq!(e.sensitivity, Sensitivity::Secret, "{front:?}");
         }
         for (front, level) in [
@@ -342,7 +365,7 @@ mod tests {
             ),
         ] {
             let page = format!("---\n{front}\n---\n");
-            let e = extract("x.md", page.as_bytes(), None).unwrap();
+            let e = extract("x.md", page.as_bytes(), &Sidecar::Absent).unwrap();
             assert_eq!(e.sensitivity, level, "{front:?}");
         }
     }
@@ -350,12 +373,26 @@ mod tests {
     #[test]
     fn frontmatter_gives_id_type_and_date() {
         let page = "---\nid: 01JDX6A1B2C3D4E5F6G7H8J9K0\ntype: concept\ncreated: 2026-01-01T00:00:00Z\nupdated: 2026-02-01T00:00:00Z\n---\nx";
-        let e = extract("x.md", page.as_bytes(), None).unwrap();
+        let e = extract("x.md", page.as_bytes(), &Sidecar::Absent).unwrap();
         assert_eq!(e.id.as_deref(), Some("01JDX6A1B2C3D4E5F6G7H8J9K0"));
         assert_eq!(e.note_type.as_deref(), Some("concept"));
         assert_eq!(e.date.unwrap().as_str(), "2026-02-01T00:00:00Z");
-        let e = extract("x.md", b"no frontmatter", None).unwrap();
+        let e = extract("x.md", b"no frontmatter", &Sidecar::Absent).unwrap();
         assert_eq!((e.id, e.note_type, e.date), (None, None, None));
+    }
+
+    #[test]
+    fn an_unreadable_sidecar_makes_any_raw_file_secret() {
+        let unreadable = Sidecar::Unreadable;
+        let page = b"---\nsensitivity: public\n---\nx";
+        for (name, bytes) in [("a.md", &page[..]), ("a.txt", b"x"), ("a.json", b"{}")] {
+            let e = extract(name, bytes, &unreadable).unwrap();
+            assert_eq!(e.sensitivity, Sensitivity::Secret, "{name}");
+            assert_eq!(sensitivity_of(Some(&e), &unreadable), Sensitivity::Secret);
+        }
+        // So for a file whose text cannot be read at all.
+        assert_eq!(sensitivity_of(None, &unreadable), Sensitivity::Secret);
+        assert_eq!(sensitivity_of(None, &Sidecar::Absent), Sensitivity::Private);
     }
 
     #[test]
@@ -370,24 +407,34 @@ mod tests {
             tags: vec![],
         };
         let page = b"---\nid: 01JDX6A1B2C3D4E5F6G7H8J9K0\nsensitivity: public\n---\nx";
-        let e = extract("a.md", page, Some(&meta)).unwrap();
+        let e = extract("a.md", page, &Sidecar::Read(meta.clone())).unwrap();
         assert_eq!(e.sensitivity, Sensitivity::Secret);
         assert_eq!(e.id.as_deref(), Some("01JDX5Z0000000000000000000"));
         assert_eq!(e.date.unwrap().as_str(), "2026-11-30T19:00:00Z");
 
         // An unlabelled capture is private; content may only be stricter.
         meta.sensitivity = None;
-        let e = extract("a.md", page, Some(&meta)).unwrap();
+        let e = extract("a.md", page, &Sidecar::Read(meta.clone())).unwrap();
         assert_eq!(e.sensitivity, Sensitivity::Private);
-        let e = extract("a.md", b"---\nsensitivity: secret\n---\n", Some(&meta)).unwrap();
+        let e = extract(
+            "a.md",
+            b"---\nsensitivity: secret\n---\n",
+            &Sidecar::Read(meta.clone()),
+        )
+        .unwrap();
         assert_eq!(e.sensitivity, Sensitivity::Secret);
-        let e = extract("a.md", b"---\nsensitivity: secrt\n---\n", Some(&meta)).unwrap();
+        let e = extract(
+            "a.md",
+            b"---\nsensitivity: secrt\n---\n",
+            &Sidecar::Read(meta.clone()),
+        )
+        .unwrap();
         assert_eq!(e.sensitivity, Sensitivity::Secret);
 
         // Broken content cannot lower a secret capture either.
         meta.sensitivity = Some(Sensitivity::Secret);
         let broken = b"---\ntags: one\nsensitivity: public\n---\n";
-        let e = extract("a.md", broken, Some(&meta)).unwrap();
+        let e = extract("a.md", broken, &Sidecar::Read(meta.clone())).unwrap();
         assert_eq!(e.sensitivity, Sensitivity::Secret);
     }
 }

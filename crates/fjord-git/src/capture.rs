@@ -63,7 +63,8 @@ impl Item {
             label: label.into(),
             ext: extension_of(&name).unwrap_or_else(|| BINARY_EXT.into()),
             slug: slug_of(&name),
-            original_name: Some(name),
+            // A sidecar must not hold a blank name.
+            original_name: Some(name).filter(|n| !n.trim().is_empty()),
         }
     }
 

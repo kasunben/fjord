@@ -9,13 +9,14 @@ use std::{
 
 use fjord_core::{
     access::Sensitivity,
-    extract::extract,
+    extract::{extract, sensitivity_of},
     ignore::IgnoreRules,
     manifest::Manifest,
-    sidecar::{RawSidecar, is_sidecar, sidecar_path},
+    sidecar::{Sidecar, is_sidecar, sidecar_path},
     time::Timestamp,
     zone::Zone,
 };
+use fjord_git::sidecar::read_sidecar;
 use rusqlite::{Transaction, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 
@@ -61,7 +62,10 @@ impl Index {
             .filter_map(|(path, oid)| {
                 let zone = indexable(path, manifest, rules)?;
                 let meta_oid = (zone == Zone::Raw)
-                    .then(|| oids.get(&sidecar_path(path)).cloned())
+                    .then(|| {
+                        let listed = oids.get(&sidecar_path(path)).cloned();
+                        listed.or_else(|| unlisted_key(&read_sidecar(&self.root, path)))
+                    })
                     .flatten();
                 Some((
                     path.clone(),
@@ -135,23 +139,17 @@ fn index_file(
         path: path.into(),
         source,
     })?;
-    let sha256: String = Sha256::digest(&bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
+    let sha256 = sha256_hex(&bytes);
 
-    let sidecar = cur
-        .meta_oid
-        .as_ref()
-        .and_then(|_| fs::read_to_string(root.join(sidecar_path(path))).ok())
-        .and_then(|text| RawSidecar::from_json(&text).ok());
+    let sidecar = if cur.zone == Zone::Raw {
+        read_sidecar(root, path)
+    } else {
+        Sidecar::Absent
+    };
+    let metadata = sidecar.metadata();
     let name = path.rsplit('/').next().unwrap_or(path);
-    let extracted = extract(name, &bytes, sidecar.as_ref());
-    let sensitivity = extracted
-        .as_ref()
-        .map(|e| e.sensitivity)
-        .or(sidecar.as_ref().and_then(|s| s.sensitivity))
-        .unwrap_or_default();
+    let extracted = extract(name, &bytes, &sidecar);
+    let sensitivity = sensitivity_of(extracted.as_ref(), &sidecar);
     // Secret notes are never indexed (SPEC.md §9.2): no text, no cache.
     let searchable = extracted.is_some() && sensitivity != Sensitivity::Secret;
 
@@ -174,19 +172,17 @@ fn index_file(
     let from_text = extracted.as_ref().filter(|_| open);
     let title = from_text.map(|e| e.title.clone());
     let note_type = from_text.and_then(|e| e.note_type.clone());
-    let tags: &[String] = match (&extracted, &sidecar) {
+    let tags: &[String] = match (&extracted, metadata) {
         _ if !open => &[],
         (Some(e), _) => &e.tags,
         (None, Some(s)) => &s.tags,
         (None, None) => &[],
     };
     let tags = serde_json::Value::from(tags.to_vec()).to_string();
-    let id = sidecar
-        .as_ref()
+    let id = metadata
         .map(|s| s.id.clone())
         .or_else(|| extracted.as_ref().and_then(|e| e.id.clone()));
-    let date = sidecar
-        .as_ref()
+    let date = metadata
         .map(|s| s.captured_at.clone())
         .or_else(|| extracted.as_ref().and_then(|e| e.date.clone()));
     tx.execute(
@@ -213,6 +209,26 @@ fn index_file(
         ],
     )?;
     Ok(())
+}
+
+/// A change key for a sidecar Git gives no OID for (ignored, a symlink or a
+/// folder), so that its raw file is read again when it appears or changes.
+fn unlisted_key(sidecar: &Sidecar) -> Option<String> {
+    match sidecar {
+        Sidecar::Absent => None,
+        Sidecar::Unreadable => Some("unreadable".into()),
+        Sidecar::Read(metadata) => Some(format!(
+            "unlisted:{}",
+            sha256_hex(metadata.to_json_pretty().as_bytes())
+        )),
+    }
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// Remove cache files no searchable document refers to any more.

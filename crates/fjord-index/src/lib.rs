@@ -31,7 +31,7 @@ pub const CACHE_DIR: &str = ".fjord/cache";
 
 /// Version of the database layout. A different stored version means the
 /// index is dropped and rebuilt on open.
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
 
 /// Why an index operation failed.
 #[derive(Debug)]
@@ -90,7 +90,8 @@ pub struct Document {
     pub zone: Zone,
     /// Git blob OID of the file as last indexed.
     pub blob_oid: String,
-    /// Git blob OID of a raw file's sidecar, if it has one.
+    /// Git blob OID of a raw file's sidecar, if it has one, or a marker for
+    /// a sidecar Git gives none for.
     pub meta_oid: Option<String>,
     /// SHA-256 of the file's plaintext, for duplicate detection.
     pub sha256: String,
