@@ -29,7 +29,7 @@
 * **Deliverables:** `fjord serve --http 127.0.0.1:<port>` with one static owner token (hashed at rest), `Origin` validation.
 * **Done when:** requests without a valid token are rejected; binding to non-loopback requires an explicit flag.
 
-#### 1.6 — End-to-end test with real clients
+#### ✅ 1.6 — End-to-end test with real clients
 * **Spec:** §13.4
 * **Deliverables:** documented setup for Claude Code (stdio) and Open WebUI (HTTP).
 * **Done when:** both clients can search, read, capture and write a wiki page.

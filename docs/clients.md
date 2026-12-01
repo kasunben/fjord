@@ -86,7 +86,13 @@ Choose a model that can call tools, open **+ → Tools** below the message box a
 | Client | How | Result |
 | :--- | :--- | :--- |
 | Open WebUI 0.13.5 (slim image), Docker Desktop (engine 29.1.3), macOS | A scripted stand-in model asked for: search, read, capture, create a wiki page, read it, update it with `base_hash`, a stale write, search again and status | All passed on 2026-12-01: the stale write was refused with `conflict`, and each other write made one commit |
-| Claude Code | Not yet run end to end | — |
+| Claude Code 2.1.212 with Claude Sonnet 5, macOS | A headless run (`claude -p`) over stdio asked for the same steps | All passed on 2026-12-01: the stale write was refused with `conflict`, and each other write made one commit |
+
+Limits of the Claude Code test:
+
+* `claude mcp add`, without `--scope`, and `claude mcp get` showed the server connected. The run itself loaded the same server command from an `--mcp-config` file.
+* The six tools were allowed in advance, so no permission prompt was seen.
+* Tool search was turned off (`ENABLE_TOOL_SEARCH=false`), so the tools were loaded up front.
 
 Limits of the Open WebUI test:
 
