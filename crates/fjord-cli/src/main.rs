@@ -111,18 +111,20 @@ impl std::error::Error for NotFound {}
 
 /// Whether someone else was writing for as long as we were willing to wait.
 fn is_busy(err: &anyhow::Error) -> bool {
-    let vault = matches!(
+    // anyhow finds an error under added context; walking the causes also
+    // finds one inside another command's error.
+    matches!(
         err.downcast_ref::<LockError>(),
         Some(LockError::Held { .. })
-    );
-    // Git's error sits somewhere under the command's own.
-    vault
-        || err.chain().any(|cause| {
-            matches!(
-                cause.downcast_ref::<GitError>(),
-                Some(GitError::Busy { .. })
-            )
-        })
+    ) || err.chain().any(|cause| {
+        matches!(
+            cause.downcast_ref::<LockError>(),
+            Some(LockError::Held { .. })
+        ) || matches!(
+            cause.downcast_ref::<GitError>(),
+            Some(GitError::Busy { .. })
+        )
+    })
 }
 
 fn main() -> ExitCode {

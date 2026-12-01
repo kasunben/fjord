@@ -1,23 +1,54 @@
-//! `fjord serve` (`docs/CLI.md` §5, `SPEC.md` §13).
+//! `fjord serve` (`docs/CLI.md` §5, `SPEC.md` §8.5, §13).
 
-use anyhow::{Context, Result, anyhow};
+use std::{
+    io::IsTerminal,
+    net::SocketAddr,
+    path::{Path, PathBuf},
+};
+
+use anyhow::{Context, Result, anyhow, bail};
 use clap::Args;
+use fjord_core::access::Preset;
 use fjord_git::Vault;
+use fjord_mcp::{
+    http::{HttpServer, check_address, shutdown_signal},
+    token::{TOKENS_FILE, Tokens},
+    tools,
+};
 
-use crate::Globals;
+use crate::{Globals, UsageError};
 
 /// Arguments for `fjord serve`.
 #[derive(Debug, Args)]
 pub struct ServeArgs {
     /// Serve over standard input/output with the `owner` preset (the default).
-    #[arg(long)]
+    #[arg(long, conflicts_with = "http")]
     stdio: bool,
+
+    /// Serve over HTTP on an IP address and port, to clients holding the
+    /// vault's token.
+    #[arg(
+        long,
+        value_name = "ADDR",
+        num_args = 0..=1,
+        default_missing_value = "127.0.0.1:8742"
+    )]
+    http: Option<SocketAddr>,
+
+    /// Let --http listen on an address other machines can reach.
+    // clap drops `requires` when the required flag conflicts with another
+    // one given, so --stdio is refused by name.
+    #[arg(long, requires = "http", conflicts_with = "stdio")]
+    expose: bool,
 }
 
-/// Run `fjord serve`. Standard output belongs to the MCP protocol from
-/// here on; messages go to standard error.
+/// Run `fjord serve`. Over standard input/output, standard output belongs to
+/// the MCP protocol from here on; messages always go to standard error.
 pub fn run(args: ServeArgs, globals: Globals) -> Result<()> {
     let _ = args.stdio;
+    if let Some(addr) = args.http {
+        check_address(addr, args.expose).map_err(|e| UsageError(e.to_string()))?;
+    }
     let vault = Vault::open(globals.vault.as_deref())?;
     let root = vault
         .root
@@ -27,7 +58,79 @@ pub fn run(args: ServeArgs, globals: Globals) -> Result<()> {
         .enable_all()
         .build()
         .context("cannot start the server")?;
-    runtime
-        .block_on(fjord_mcp::serve_stdio(root))
-        .map_err(|e| anyhow!("the MCP server stopped: {e}"))
+    match args.http {
+        None => runtime
+            .block_on(fjord_mcp::serve_stdio(root))
+            .map_err(|e| anyhow!("the MCP server stopped: {e}")),
+        Some(addr) => runtime.block_on(serve_http(root, addr, args.expose, globals.quiet)),
+    }
+}
+
+/// Serve over HTTP until asked to stop, making the vault's token first if it
+/// has none.
+async fn serve_http(root: PathBuf, addr: SocketAddr, expose: bool, quiet: bool) -> Result<()> {
+    let tokens = Tokens::of(&root);
+    let needs_token = !tokens.exist()?;
+    // A token is shown once, to a person: never into a service's log.
+    if needs_token && !std::io::stderr().is_terminal() {
+        bail!(no_terminal(&root));
+    }
+    // Watch for the signals before saying that the server is ready.
+    let shutdown = shutdown_signal().context("cannot watch for signals")?;
+    // Each request's token decides its preset; this one allows next to nothing.
+    let context = tools::Context::new(root, Preset::Reader);
+    // Listen first, so that no token is made for a server that cannot start.
+    let server = HttpServer::bind(context, addr, expose).await?;
+
+    if needs_token && let Some(token) = tokens.create_owner(fjord_git::wait_from_env())? {
+        eprintln!(
+            "Created this vault's owner token. It is shown only this once:\n\n    {}\n\n\
+             Clients send it as the header `Authorization: Bearer <token>`. It gives full\n\
+             access to the vault. To replace it, delete {TOKENS_FILE} and run this again.\n",
+            token.as_str()
+        );
+    }
+    if !server.local_addr().ip().is_loopback() {
+        eprintln!(
+            "Warning: other machines can reach this address, and the connection is not\n\
+             encrypted: the token and your notes travel in clear. Put a TLS proxy,\n\
+             Tailscale or WireGuard in front of it."
+        );
+    }
+    if !quiet {
+        eprintln!("Listening on {}", server.url());
+    }
+    server.run(shutdown).await;
+    Ok(())
+}
+
+fn no_terminal(root: &Path) -> String {
+    format!(
+        "this vault has no token yet, and a new one is shown only in a terminal. \
+         Run `fjord --vault '{}' serve --http` in a terminal once; the token is kept \
+         for later starts.",
+        root.display()
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+    use fjord_mcp::http::DEFAULT_ADDR;
+
+    use super::*;
+
+    #[derive(Parser)]
+    struct Command {
+        #[command(flatten)]
+        args: ServeArgs,
+    }
+
+    #[test]
+    fn http_alone_listens_on_the_default_loopback_address() {
+        let parsed = |line: &[&str]| Command::try_parse_from(line).unwrap().args.http;
+        assert_eq!(parsed(&["serve", "--http"]), Some(DEFAULT_ADDR));
+        assert_eq!(parsed(&["serve"]), None);
+        assert!(DEFAULT_ADDR.ip().is_loopback());
+    }
 }

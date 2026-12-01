@@ -1,15 +1,17 @@
-//! `fjord serve --stdio` protocol tests: the same handshake an MCP client
-//! such as MCP Inspector performs, over newline-delimited JSON-RPC.
+//! `fjord serve` tests: the handshake an MCP client such as MCP Inspector
+//! performs over stdio, and starting, using and stopping the HTTP server.
 
 use std::{
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
+    net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
-    process::{Child, ChildStdin, Command, Stdio},
+    process::{Child, ChildStdin, Command, Output, Stdio},
     sync::mpsc::{self, Receiver},
     thread,
     time::Duration,
 };
 
+use fjord_mcp::token::{TOKENS_FILE, Tokens};
 use serde_json::{Value, json};
 
 fn vault() -> (tempfile::TempDir, PathBuf) {
@@ -195,4 +197,173 @@ fn serve_outside_a_vault_fails_before_speaking_mcp() {
     assert_eq!(out.status.code(), Some(1));
     assert!(out.stdout.is_empty(), "nothing on the protocol channel");
     assert!(String::from_utf8_lossy(&out.stderr).contains("not inside a Fjord vault"));
+}
+
+/// `fjord serve` with `args`, its output captured and no terminal.
+fn serve_command(vault: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_fjord"));
+    command
+        .args(["--vault", vault.to_str().unwrap(), "serve"])
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    command
+}
+
+/// Run a `serve` that should stop by itself.
+fn serve_and_exit(vault: &Path, args: &[&str]) -> (Output, String) {
+    let mut child = serve_command(vault, args).spawn().unwrap();
+    for _ in 0..200 {
+        if child.try_wait().unwrap().is_some() {
+            let out = child.wait_with_output().unwrap();
+            let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+            return (out, stderr);
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    let _ = child.kill();
+    panic!("serve {args:?} kept running");
+}
+
+fn token(vault: &Path) -> String {
+    Tokens::of(vault)
+        .create_owner(Duration::ZERO)
+        .unwrap()
+        .expect("a new token")
+        .to_string()
+}
+
+/// One HTTP request to the server, returning the whole response.
+fn post(address: &str, token: Option<&str>) -> String {
+    let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                       "params": { "name": "fjord_status", "arguments": {} } })
+    .to_string();
+    let authorization =
+        token.map_or_else(String::new, |t| format!("Authorization: Bearer {t}\r\n"));
+    let mut stream = TcpStream::connect(address).unwrap();
+    write!(
+        stream,
+        "POST /mcp HTTP/1.1\r\nHost: {address}\r\n{authorization}\
+         Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n\
+         MCP-Protocol-Version: 2025-06-18\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    response
+}
+
+#[cfg(unix)]
+#[test]
+fn http_serves_clients_holding_the_token_until_asked_to_stop() {
+    let (_tmp, vault) = vault();
+    let token = token(&vault);
+    let mut child = serve_command(&vault, &["--http", "127.0.0.1:0"])
+        .spawn()
+        .unwrap();
+    let stderr = child.stderr.take().unwrap();
+    let (tx, lines) = mpsc::channel();
+    thread::spawn(move || {
+        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            let _ = tx.send(line);
+        }
+    });
+    let ready = lines.recv_timeout(Duration::from_secs(20)).unwrap();
+    let address = ready
+        .strip_prefix("Listening on http://")
+        .and_then(|rest| rest.strip_suffix("/mcp"))
+        .unwrap_or_else(|| panic!("unexpected: {ready}"))
+        .to_string();
+    assert!(address.starts_with("127.0.0.1:"), "{address}");
+
+    let answered = post(&address, Some(&token));
+    assert!(answered.starts_with("HTTP/1.1 200"), "{answered}");
+    assert!(answered.contains("\"zones\""), "{answered}");
+    let refused = post(&address, None);
+    assert!(refused.starts_with("HTTP/1.1 401"), "{refused}");
+
+    let signalled = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(signalled.success());
+    let mut status = None;
+    for _ in 0..200 {
+        status = child.try_wait().unwrap();
+        if status.is_some() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    let _ = child.kill();
+    assert!(status.expect("it stopped").success());
+    // The token is never written out again.
+    let rest: Vec<String> = lines.try_iter().collect();
+    assert!(rest.iter().all(|line| !line.contains(&token)), "{rest:?}");
+}
+
+#[test]
+fn http_makes_no_token_without_a_terminal_to_show_it_on() {
+    let (_tmp, vault) = vault();
+    let (out, stderr) = serve_and_exit(&vault, &["--http", "127.0.0.1:0"]);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("in a terminal"), "{stderr}");
+    assert!(!stderr.contains("fjord_"), "{stderr}");
+    assert!(out.stdout.is_empty());
+    assert!(!vault.join(TOKENS_FILE).exists());
+}
+
+#[test]
+fn http_listens_beyond_loopback_only_when_exposing_is_asked_for() {
+    let (_tmp, vault) = vault();
+    // Only the refusal is tested: a test must not open the machine up.
+    for address in ["0.0.0.0:0", "192.0.2.1:8742", "[::]:0"] {
+        let (out, stderr) = serve_and_exit(&vault, &["--http", address]);
+        assert_eq!(out.status.code(), Some(2), "{address}: {stderr}");
+        assert!(stderr.contains("--expose"), "{stderr}");
+    }
+    assert!(!vault.join(TOKENS_FILE).exists());
+}
+
+#[test]
+fn bad_http_flags_are_usage_errors() {
+    let (_tmp, vault) = vault();
+    for args in [
+        &["--expose"][..],
+        &["--stdio", "--expose"],
+        &["--stdio", "--http"],
+        &["--http", "nonsense"],
+        &["--http", "localhost:8742"],
+        &["--http", "127.0.0.1"],
+    ] {
+        let (out, stderr) = serve_and_exit(&vault, args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {stderr}");
+    }
+}
+
+#[test]
+fn http_reports_an_address_already_in_use() {
+    let (_tmp, vault) = vault();
+    token(&vault);
+    let taken = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = taken.local_addr().unwrap().to_string();
+    let (out, stderr) = serve_and_exit(&vault, &["--http", &address]);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains(&format!("cannot listen on {address}")),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn http_refuses_to_start_with_an_unusable_token_file() {
+    let (_tmp, vault) = vault();
+    std::fs::write(vault.join(TOKENS_FILE), "{}").unwrap();
+    let (out, stderr) = serve_and_exit(&vault, &["--http", "127.0.0.1:0"]);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("Delete it"), "{stderr}");
 }

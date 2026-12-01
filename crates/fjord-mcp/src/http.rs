@@ -44,7 +44,8 @@ pub const MCP_PATH: &str = "/mcp";
 /// Where the server listens when no address is given.
 pub const DEFAULT_ADDR: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8742);
 
-/// How long a client may take to send its request headers.
+/// How long a client may take to send its request headers, which is also
+/// how long an idle connection is kept.
 const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How long a stopping server waits for requests in progress.
