@@ -187,7 +187,6 @@ fn a_page_turned_secret_leaves_nothing_in_the_index() {
         &format!("---\nsensitivity: secret\n---\n{}", "quokka ".repeat(200)),
     );
     v.sync(&mut index);
-    drop(index);
     assert_not_on_disk(&v, "zyzzyva");
 }
 
@@ -212,7 +211,5 @@ fn rebuilding_leaves_nothing_of_the_old_index_behind() {
     drop(conn);
     let mut index = v.index();
     v.sync(&mut index);
-    drop(index);
-
     assert_not_on_disk(&v, "zyzzyva");
 }

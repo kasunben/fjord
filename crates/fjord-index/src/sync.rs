@@ -122,6 +122,12 @@ impl Index {
                 .collect::<Result<_, _>>()?
         };
         tx.commit()?;
+        // Deleted text stays in the database files until the write-ahead log
+        // is folded back and emptied. A reader in the way leaves that to a
+        // later sync, so failing here is not an error.
+        let _ = self
+            .conn
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
         prune_cache(&cache, &keep);
         Ok(report)
     }

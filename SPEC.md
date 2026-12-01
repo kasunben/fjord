@@ -379,7 +379,7 @@ Local stdio defaults to `owner`.
 ### 9.2 Storage Protection
 * The index is SQLCipher-encrypted with a key in the OS keychain. (`sqlite-vec` compatibility with SQLCipher is verified early.)
 * `secret` notes are never indexed; they are searched by keyword in memory only.
-* Data deleted from the index is overwritten, so text that stops being indexable does not linger in the database.
+* Data deleted from the index is overwritten, and each sync ends by emptying the write-ahead log (a later sync does it if a reader is in the way), so text that stops being indexable does not linger in the database files.
 * A server indexes only what its keys can decrypt.
 * With vault encryption off, a plain database relying on full-disk encryption is acceptable.
 
