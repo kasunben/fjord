@@ -286,7 +286,10 @@ async fn wiki_write_rejects_a_hand_edit_and_never_loses_it() {
     let edited = format!("{}My own line.\n", vault.text(PAGE));
     vault.write(PAGE, &edited);
     vault.write("wiki/unrelated.md", "staged by hand");
-    vault.git.add(["wiki/unrelated.md"]).unwrap();
+    vault
+        .git
+        .add(["wiki/unrelated.md"], fjord_git::DEFAULT_WAIT)
+        .unwrap();
     assert_eq!(
         client
             .code(
@@ -670,4 +673,49 @@ async fn wiki_write_leaves_an_unreadable_page_for_a_person() {
     assert_eq!(text.matches("---\n").count(), 2, "one block: {text:?}");
     let fm = WikiNote::parse(&text).unwrap().frontmatter;
     assert_eq!(fm.sensitivity, Some(Sensitivity::Secret));
+}
+
+#[tokio::test]
+async fn writes_wait_for_git_and_then_report_a_conflict() {
+    let vault = Vault::new();
+    let lock = vault.root().join(".git/index.lock");
+    let context = vault.context(Preset::Owner);
+    let patient = vault
+        .client_in(context.with_lock_wait(Duration::from_secs(20)))
+        .await;
+    fs::write(&lock, "").unwrap();
+    let release = std::thread::spawn({
+        let lock = lock.clone();
+        move || {
+            std::thread::sleep(Duration::from_millis(300));
+            fs::remove_file(lock).unwrap();
+        }
+    });
+    patient
+        .ok(
+            "fjord_wiki_write",
+            json!({ "path": "wiki/new.md", "content": "x\n" }),
+        )
+        .await;
+    release.join().unwrap();
+    assert!(vault.uncommitted().is_empty());
+
+    // Held for longer than the server waits: nothing changes.
+    let client = vault.client(Preset::Owner).await;
+    let read = client.ok("fjord_read", json!({ "path": PAGE })).await;
+    let before = (vault.subjects(), vault.text(PAGE));
+    fs::write(&lock, "").unwrap();
+    for (tool, args) in [
+        (
+            "fjord_wiki_write",
+            json!({ "path": PAGE, "content": "y\n", "base_hash": read["hash"] }),
+        ),
+        ("fjord_capture", json!({ "text": "z" })),
+    ] {
+        let (code, message) = client.call(tool, args).await.unwrap_err();
+        assert_eq!(code, "conflict", "{tool}: {message}");
+        assert!(message.contains("index.lock"), "{message}");
+    }
+    assert_eq!((vault.subjects(), vault.text(PAGE)), before);
+    assert!(vault.uncommitted().is_empty());
 }

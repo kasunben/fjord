@@ -12,11 +12,13 @@ mod status;
 use std::{path::PathBuf, process::ExitCode};
 
 use clap::{Parser, Subcommand};
+use fjord_git::{GitError, LockError};
 
 /// Exit code for usage errors (`docs/CLI.md` §1.4).
 pub const EXIT_USAGE: u8 = 2;
 
-/// Exit code when another Fjord process holds the vault lock.
+/// Exit code when the vault is busy: another Fjord process holds its lock,
+/// or another program holds Git's index lock.
 pub const EXIT_LOCKED: u8 = 4;
 
 /// Exit code when something asked for does not exist.
@@ -107,6 +109,22 @@ impl std::fmt::Display for NotFound {
 
 impl std::error::Error for NotFound {}
 
+/// Whether someone else was writing for as long as we were willing to wait.
+fn is_busy(err: &anyhow::Error) -> bool {
+    let vault = matches!(
+        err.downcast_ref::<LockError>(),
+        Some(LockError::Held { .. })
+    );
+    // Git's error sits somewhere under the command's own.
+    vault
+        || err.chain().any(|cause| {
+            matches!(
+                cause.downcast_ref::<GitError>(),
+                Some(GitError::Busy { .. })
+            )
+        })
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let globals = Globals {
@@ -135,10 +153,7 @@ fn main() -> ExitCode {
                 ExitCode::from(EXIT_USAGE)
             } else if err.downcast_ref::<NotFound>().is_some() {
                 ExitCode::from(EXIT_NOT_FOUND)
-            } else if matches!(
-                err.downcast_ref::<fjord_git::LockError>(),
-                Some(fjord_git::LockError::Held { .. })
-            ) {
+            } else if is_busy(&err) {
                 ExitCode::from(EXIT_LOCKED)
             } else {
                 ExitCode::FAILURE

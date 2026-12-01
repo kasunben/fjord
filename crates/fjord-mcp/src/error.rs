@@ -112,7 +112,15 @@ impl From<fjord_git::VaultError> for ToolError {
 
 impl From<fjord_git::GitError> for ToolError {
     fn from(e: fjord_git::GitError) -> Self {
-        Self::internal(e.to_string())
+        Self::new(git_code(&e), e.to_string())
+    }
+}
+
+fn git_code(e: &fjord_git::GitError) -> ErrorCode {
+    match e {
+        // Another writer has Git's index: worth trying again.
+        fjord_git::GitError::Busy { .. } => ErrorCode::Conflict,
+        _ => ErrorCode::Internal,
     }
 }
 
@@ -129,7 +137,8 @@ impl From<fjord_git::capture::CaptureError> for ToolError {
             E::Lock(lock) => return lock.into(),
             E::Invalid(_) | E::Excluded(_) => ErrorCode::InvalidArgument,
             E::TooLarge { .. } => ErrorCode::TooLarge,
-            E::Vault(_) | E::Io { .. } | E::Commit(_) => ErrorCode::Internal,
+            E::Commit(ref git) => git_code(git),
+            E::Vault(_) | E::Io { .. } => ErrorCode::Internal,
         };
         Self::new(code, e.to_string())
     }
@@ -143,7 +152,8 @@ impl From<fjord_git::wiki::WriteError> for ToolError {
             E::Invalid(_) => ErrorCode::InvalidArgument,
             E::Conflict(_) => ErrorCode::Conflict,
             E::TooLarge => ErrorCode::TooLarge,
-            E::Vault(_) | E::Io { .. } | E::Git(_) => ErrorCode::Internal,
+            E::Git(ref git) => git_code(git),
+            E::Vault(_) | E::Io { .. } => ErrorCode::Internal,
         };
         Self::new(code, e.to_string())
     }

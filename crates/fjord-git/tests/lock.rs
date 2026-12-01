@@ -83,14 +83,19 @@ fn commit_paths_leaves_other_staged_changes_alone() {
     let g = git(dir.path());
     g.init("main").unwrap();
     fs::write(dir.path().join("seed"), "").unwrap();
-    g.commit_paths(&["seed"], "seed").unwrap();
+    g.commit_paths(&["seed"], "seed", fjord_git::DEFAULT_WAIT)
+        .unwrap();
 
     fs::write(dir.path().join("mine.md"), "a person's staged edit").unwrap();
-    g.add(["mine.md"]).unwrap();
+    g.add(["mine.md"], fjord_git::DEFAULT_WAIT).unwrap();
     fs::write(dir.path().join("fjord.md"), "fjord's change").unwrap();
 
-    g.commit_paths(&["fjord.md"], "fjord: capture 1 item")
-        .unwrap();
+    g.commit_paths(
+        &["fjord.md"],
+        "fjord: capture 1 item",
+        fjord_git::DEFAULT_WAIT,
+    )
+    .unwrap();
 
     let committed = g.run("show", ["--name-only", "--format=", "HEAD"]).unwrap();
     assert_eq!(committed.trim(), "fjord.md");
@@ -108,10 +113,11 @@ fn unstage_rolls_back_the_index() {
     let g = git(dir.path());
     g.init("main").unwrap();
     fs::write(dir.path().join("seed"), "").unwrap();
-    g.commit_paths(&["seed"], "seed").unwrap();
+    g.commit_paths(&["seed"], "seed", fjord_git::DEFAULT_WAIT)
+        .unwrap();
     fs::write(dir.path().join("a.md"), "x").unwrap();
-    g.add(["a.md"]).unwrap();
-    g.unstage(&["a.md"]).unwrap();
+    g.add(["a.md"], fjord_git::DEFAULT_WAIT).unwrap();
+    g.unstage(&["a.md"], fjord_git::DEFAULT_WAIT).unwrap();
     assert_eq!(g.run("diff", ["--cached", "--name-only"]).unwrap(), "");
     assert!(g.head_short().unwrap().len() >= 7);
 }

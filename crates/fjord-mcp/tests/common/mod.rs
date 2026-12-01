@@ -77,7 +77,10 @@ impl Vault {
         }
         let mut paths: Vec<&str> = plan.committed_paths().collect();
         paths.extend(files.iter().map(|(path, _)| *path));
-        vault.git.commit_paths(&paths, "seed").unwrap();
+        vault
+            .git
+            .commit_paths(&paths, "seed", fjord_git::DEFAULT_WAIT)
+            .unwrap();
         vault
     }
 
@@ -122,8 +125,13 @@ impl Vault {
 
     /// A connected client acting as `preset`.
     pub async fn client(&self, preset: Preset) -> Client {
+        self.client_in(self.context(preset)).await
+    }
+
+    /// A connected client of a server running its tools in `context`.
+    pub async fn client_in(&self, context: Context) -> Client {
         let (client_io, server_io) = tokio::io::duplex(64 * 1024);
-        let server = FjordServer::with_context(self.context(preset));
+        let server = FjordServer::with_context(context);
         tokio::spawn(async move {
             if let Ok(running) = server.serve(server_io).await {
                 let _ = running.waiting().await;

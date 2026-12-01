@@ -42,7 +42,7 @@ pub struct Request<'a> {
     pub content: &'a str,
     /// Blob hash of the version being replaced; `None` creates a new page.
     pub base_hash: Option<&'a str>,
-    /// How long to wait for another writer.
+    /// How long to wait for another writer, and then for Git's index.
     pub lock_wait: Duration,
 }
 
@@ -195,7 +195,7 @@ pub fn write_page(vault: &Vault, git: &Git, request: &Request<'_>) -> Result<Wri
 
     // Keep whatever was in the page but not yet in history.
     if exists && !git.is_clean(path)? {
-        commit(git, path, PRESERVE_MESSAGE)?;
+        commit(git, path, PRESERVE_MESSAGE, request.lock_wait)?;
     }
     if previous.as_deref() == Some(text.as_bytes()) {
         return Ok(Written {
@@ -214,7 +214,7 @@ pub fn write_page(vault: &Vault, git: &Git, request: &Request<'_>) -> Result<Wri
             } else {
                 CREATE_MESSAGE
             };
-            commit(git, path, message)
+            commit(git, path, message, request.lock_wait)
         });
     if let Err(err) = saved {
         // Put the page back as it was.
@@ -324,9 +324,9 @@ fn complete(
 }
 
 /// Commit one page, leaving the index as it was if that fails.
-fn commit(git: &Git, path: &str, message: &str) -> Result<(), WriteError> {
-    git.commit_paths(&[path], message).map_err(|e| {
-        let _ = git.unstage(&[path]);
+fn commit(git: &Git, path: &str, message: &str, wait: Duration) -> Result<(), WriteError> {
+    git.commit_paths(&[path], message, wait).map_err(|e| {
+        let _ = git.unstage(&[path], wait);
         WriteError::Git(e)
     })
 }

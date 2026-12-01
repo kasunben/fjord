@@ -79,6 +79,8 @@ use std::{
     fmt,
     path::{Path, PathBuf},
     process::{Command, Output},
+    thread,
+    time::{Duration, Instant},
 };
 
 /// Author used for a commit when the user has no Git identity configured.
@@ -86,6 +88,13 @@ pub const FALLBACK_NAME: &str = "Fjord";
 
 /// Email used for a commit when the user has no Git identity configured.
 pub const FALLBACK_EMAIL: &str = "fjord@localhost";
+
+/// How long a write pauses before trying a locked index again, doubling up
+/// to [`LONGEST_PAUSE`].
+const FIRST_PAUSE: Duration = Duration::from_millis(25);
+
+/// The longest pause between two tries.
+const LONGEST_PAUSE: Duration = Duration::from_millis(200);
 
 /// Treat path arguments as file names, never as patterns.
 const LITERAL: &str = "--literal-pathspecs";
@@ -114,6 +123,13 @@ pub enum GitError {
         /// Git's error output, trimmed.
         stderr: String,
     },
+    /// Another process held Git's index lock for the whole wait.
+    Busy {
+        /// The lock file, usable from wherever the command was run.
+        lock: String,
+        /// How long we waited.
+        waited: Duration,
+    },
 }
 
 impl fmt::Display for GitError {
@@ -127,6 +143,14 @@ impl fmt::Display for GitError {
             GitError::Failed { subcommand, stderr } => {
                 write!(f, "git {subcommand} failed: {stderr}")
             }
+            GitError::Busy { lock, waited } => write!(
+                f,
+                "another Git program is using the vault's index, for example a \
+                 `git commit` waiting in an editor. Waited {:.1} s; try again \
+                 when it finishes. If no Git program is running, one may have \
+                 crashed: remove {lock}.",
+                waited.as_secs_f32()
+            ),
         }
     }
 }
@@ -135,7 +159,7 @@ impl std::error::Error for GitError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             GitError::NotInstalled(e) | GitError::Io(e) => Some(e),
-            GitError::Failed { .. } => None,
+            GitError::Failed { .. } | GitError::Busy { .. } => None,
         }
     }
 }
@@ -210,8 +234,17 @@ impl Git {
     }
 
     /// Stage the given paths, relative to the working tree. Paths are taken
-    /// literally: `*`, `?` and `[` match only themselves.
-    pub fn add<I, S>(&self, paths: I) -> Result<(), GitError>
+    /// literally: `*`, `?` and `[` match only themselves. Waits up to `wait`
+    /// for another program to release the index.
+    pub fn add<I, S>(&self, paths: I, wait: Duration) -> Result<(), GitError>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        self.stage(paths, wait, Instant::now())
+    }
+
+    fn stage<I, S>(&self, paths: I, wait: Duration, started: Instant) -> Result<(), GitError>
     where
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
@@ -219,8 +252,7 @@ impl Git {
         let mut command = self.command();
         command.args([LITERAL, "add", "--"]);
         command.args(paths.into_iter().map(|p| p.as_ref().to_os_string()));
-        let output = command.output().map_err(GitError::NotInstalled)?;
-        check("add", output).map(drop)
+        self.write_index("add", &mut command, wait, started)
     }
 
     /// Whether Git has a user name and email to author commits with.
@@ -232,25 +264,99 @@ impl Git {
     }
 
     /// Stage `paths` and commit exactly those paths, leaving anything else
-    /// a person has staged untouched (`git commit -- <paths>`).
-    pub fn commit_paths<S: AsRef<str>>(&self, paths: &[S], message: &str) -> Result<(), GitError> {
+    /// a person has staged untouched (`git commit -- <paths>`). Waits up to
+    /// `wait` in all for another program to release the index.
+    pub fn commit_paths<S: AsRef<str>>(
+        &self,
+        paths: &[S],
+        message: &str,
+        wait: Duration,
+    ) -> Result<(), GitError> {
         let paths: Vec<&str> = paths.iter().map(AsRef::as_ref).collect();
-        self.add(&paths)?;
+        let started = Instant::now();
+        self.stage(&paths, wait, started)?;
         let mut command = self.commit_command();
         command
             .args([LITERAL, "commit", "--quiet", "-m", message, "--"])
             .args(&paths);
-        let output = command.output().map_err(GitError::NotInstalled)?;
-        check("commit", output).map(drop)
+        self.write_index("commit", &mut command, wait, started)
     }
 
-    /// Unstage `paths` (used to roll back a failed operation).
-    pub fn unstage<S: AsRef<str>>(&self, paths: &[S]) -> Result<(), GitError> {
+    /// Unstage `paths` (used to roll back a failed operation), waiting up to
+    /// `wait` for the index.
+    pub fn unstage<S: AsRef<str>>(&self, paths: &[S], wait: Duration) -> Result<(), GitError> {
+        let paths: Vec<&str> = paths.iter().map(AsRef::as_ref).collect();
+        // With nothing staged there is nothing to wait for.
+        if !self.has_staged(&paths)? {
+            return Ok(());
+        }
         let mut command = self.command();
-        command.args([LITERAL, "reset", "--quiet", "--"]);
-        command.args(paths.iter().map(AsRef::as_ref));
-        let output = command.output().map_err(GitError::NotInstalled)?;
-        check("reset", output).map(drop)
+        command
+            .args([LITERAL, "reset", "--quiet", "--"])
+            .args(&paths);
+        self.write_index("reset", &mut command, wait, Instant::now())
+    }
+
+    /// Whether any of `paths` has a staged change.
+    fn has_staged(&self, paths: &[&str]) -> Result<bool, GitError> {
+        let output = self
+            .command()
+            .args([LITERAL, "diff", "--cached", "--quiet", "--no-ext-diff"])
+            .arg("--")
+            .args(paths)
+            .output()
+            .map_err(GitError::NotInstalled)?;
+        match output.status.code() {
+            Some(0) => Ok(false),
+            Some(1) => Ok(true),
+            _ => check("diff", output).map(|_| true),
+        }
+    }
+
+    /// Run a command that writes the index. While another process holds the
+    /// index lock, run it again, until `wait` has passed since `started`.
+    /// Git takes that lock before it changes anything, so trying again is
+    /// safe. The lock file is never removed: its owner may still be alive.
+    fn write_index(
+        &self,
+        subcommand: &str,
+        command: &mut Command,
+        wait: Duration,
+        started: Instant,
+    ) -> Result<(), GitError> {
+        let mut pause = FIRST_PAUSE;
+        loop {
+            let output = command.output().map_err(GitError::NotInstalled)?;
+            let Some(lock) = self.held_index_lock(&output) else {
+                return check(subcommand, output).map(drop);
+            };
+            let left = wait.saturating_sub(started.elapsed());
+            if left.is_zero() {
+                let waited = started.elapsed();
+                return Err(GitError::Busy { lock, waited });
+            }
+            thread::sleep(pause.min(left));
+            pause = (pause * 2).min(LONGEST_PAUSE);
+        }
+    }
+
+    /// The index lock file, if Git failed because it is taken. Git then exits
+    /// with 128 (a hook's refusal does not) and names the file, whatever
+    /// language its message is in.
+    fn held_index_lock(&self, output: &Output) -> Option<String> {
+        if output.status.code() != Some(128) {
+            return None;
+        }
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if !stderr.contains("index.lock") {
+            return None;
+        }
+        // The exact path, so that a ref named `index` is not mistaken for it.
+        let lock = self.run("rev-parse", ["--git-path", "index.lock"]).ok()?;
+        let lock = lock.trim();
+        stderr
+            .contains(lock)
+            .then(|| self.dir.join(lock).display().to_string())
     }
 
     /// The current commit id, abbreviated.

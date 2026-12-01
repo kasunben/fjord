@@ -103,7 +103,9 @@ fn committing_a_change_needs_no_reindex() {
     let mut index = v.index();
     v.write("wiki/c.md", "edited");
     v.sync(&mut index);
-    v.git.commit_paths(&["wiki/c.md"], "edit").unwrap();
+    v.git
+        .commit_paths(&["wiki/c.md"], "edit", fjord_git::DEFAULT_WAIT)
+        .unwrap();
     // Same content, now from Git's index instead of a fresh hash: same OID.
     assert!(v.sync(&mut index).is_empty());
 }

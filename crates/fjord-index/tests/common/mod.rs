@@ -61,7 +61,9 @@ impl Vault {
             "wiki/c.md",
             "out/report.pdf",
         ]);
-        v.git.commit_paths(&paths, "seed").unwrap();
+        v.git
+            .commit_paths(&paths, "seed", fjord_git::DEFAULT_WAIT)
+            .unwrap();
         v
     }
 

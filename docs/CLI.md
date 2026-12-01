@@ -29,13 +29,14 @@ This is the **single source of truth** for the `fjord` command line. [`SPEC.md`]
 | Variable | Meaning |
 | :--- | :--- |
 | `FJORD_VAULT` | Same as `--vault` |
-| `FJORD_LOCK_WAIT_MS` | How long a writing command waits for another Fjord process to finish before giving up with exit code 4 (default 10000) |
+| `FJORD_LOCK_WAIT_MS` | How long a writing command waits for another Fjord process to finish, and then for another program to release Git's index lock (up to this long for each), before giving up with exit code 4 (default 10000) |
 
 ### 1.3 Writing to a Vault
 * Only one Fjord process writes to a vault at a time. Writing commands hold an OS lock on `.fjord/lock`, which is released automatically when the process ends, so a crash never leaves the vault locked.
 * Every writing command ends in exactly one Git commit containing only the files it wrote. Anything you have staged yourself is left staged and out of Fjord's commit.
 * If the commit fails, the files the command wrote are removed, so the vault is left as it was.
 * Fjord takes Git's own index lock only to write. Commands and MCP tools that only read (`status`, `doctor`, search, list, read) never take it, so they cannot make a commit, yours or Fjord's, fail with `index.lock` exists.
+* When another program holds that lock (for example a `git commit` waiting in an editor), a write waits for it. If it is not released in time, the write fails with nothing kept. Fjord never removes the lock; if no Git program is running, one may have crashed, and you can remove `.git/index.lock` yourself. Locks on branches are not waited for.
 
 ### 1.4 Exit Codes
 | Code | Meaning |
@@ -44,7 +45,7 @@ This is the **single source of truth** for the `fjord` command line. [`SPEC.md`]
 | 1 | General error |
 | 2 | Usage error (bad arguments) |
 | 3 | Conflict (the page changed since it was read, or a merge needs attention) |
-| 4 | Vault locked by another Fjord process |
+| 4 | Vault busy: locked by another Fjord process, or Git's index locked by another program |
 | 5 | Not found (also returned when access is not allowed) |
 
 ---
@@ -256,7 +257,7 @@ Start the MCP server. `--stdio` runs with the `owner` preset. `--http` listens o
 * The client's preset comes only from the transport: stdio is always `owner`. Tools never accept a preset or scope from the client.
 * Tool failures are results with `isError: true` and `{"error": {"code", "message"}}`, where `code` is one of `not_found`, `conflict`, `too_large`, `rate_limited`, `invalid_argument` or `internal`. A tool the preset may not call reports `not_found`.
 * List tools take `cursor` and `limit` (default 20, at most 100) and return `next_cursor` while more remain.
-* Unknown or malformed arguments are `invalid_argument`. A tool that waits longer than `FJORD_LOCK_WAIT_MS` for another writer reports `conflict`; search and list wait too, because they update the index first.
+* Unknown or malformed arguments are `invalid_argument`. A tool that waits longer than `FJORD_LOCK_WAIT_MS` for another writer, or for another program to release Git's index lock, reports `conflict`; search and list wait for other writers too, because they update the index first.
 * Paths are vault-relative, with the vault's folder names. `zones` take the logical names `raw`, `wiki` and `out`.
 
 | Tool | Arguments (`*` required) | Result |

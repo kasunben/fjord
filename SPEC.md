@@ -410,6 +410,8 @@ One Fjord process writes to a vault at a time. The CLI hands work to a running F
 
 Fjord takes Git's index lock only to write. Reading never takes it (`GIT_OPTIONAL_LOCKS=0`), so looking at a vault never makes a commit fail on that lock, whether the commit is Fjord's or the owner's own.
 
+A write that finds the index locked by another program keeps trying for up to as long as it would wait for the vault lock, counted separately, then fails with nothing kept (`conflict` over MCP, exit code 4 on the command line). Only Git's index lock is waited for, and Fjord never removes it.
+
 ### 10.3 Push and Pull
 * Commit locally after every operation.
 * Push after `git.push_idle_seconds` without activity, or on a schedule.

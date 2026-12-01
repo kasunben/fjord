@@ -89,7 +89,7 @@ pub struct Request<'a> {
     pub sensitivity: Option<Sensitivity>,
     /// Tags for every item.
     pub tags: &'a [String],
-    /// How long to wait for another writer.
+    /// How long to wait for another writer, and then for Git's index.
     pub lock_wait: Duration,
 }
 
@@ -286,8 +286,8 @@ pub fn capture(
         1 => "fjord: capture 1 item".to_string(),
         n => format!("fjord: capture {n} items"),
     };
-    if let Err(err) = git.commit_paths(&paths, &message) {
-        let _ = git.unstage(&paths);
+    if let Err(err) = git.commit_paths(&paths, &message, request.lock_wait) {
+        let _ = git.unstage(&paths, request.lock_wait);
         remove(&written);
         return Err(CaptureError::Commit(err));
     }

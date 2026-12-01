@@ -430,7 +430,9 @@ fn symlinks_are_never_followed() {
         v.root().join("wiki/tracked.md"),
     )
     .unwrap();
-    v.git.add(["wiki/tracked.md"]).unwrap();
+    v.git
+        .add(["wiki/tracked.md"], fjord_git::DEFAULT_WAIT)
+        .unwrap();
     symlink(outside.path(), v.root().join("out/linked")).unwrap();
     v.sync(&mut index);
 

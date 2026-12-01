@@ -76,7 +76,8 @@ fn get(key: &str, globals: &Globals) -> Result<()> {
 
 fn set(key: &str, text: &str, globals: &Globals) -> Result<()> {
     let vault = Vault::open(globals.vault.as_deref())?;
-    let _lock = VaultLock::acquire(&vault.root, fjord_git::wait_from_env())?;
+    let wait = fjord_git::wait_from_env();
+    let _lock = VaultLock::acquire(&vault.root, wait)?;
 
     // Re-read under the lock so a change made meanwhile is not lost.
     let path = vault.root.join(MANIFEST_FILE);
@@ -97,8 +98,8 @@ fn set(key: &str, text: &str, globals: &Globals) -> Result<()> {
 
     write_atomically(&vault.root, &new.to_json_pretty())?;
     let git = Git::at(&vault.root);
-    if let Err(err) = git.commit_paths(&[MANIFEST_FILE], &format!("fjord: set {key}")) {
-        let _ = git.unstage(&[MANIFEST_FILE]);
+    if let Err(err) = git.commit_paths(&[MANIFEST_FILE], &format!("fjord: set {key}"), wait) {
+        let _ = git.unstage(&[MANIFEST_FILE], wait);
         let _ = write_atomically(&vault.root, &old_text);
         return Err(anyhow::Error::new(err)
             .context("could not save the change to Git; fjord.json was restored"));

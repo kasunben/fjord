@@ -145,7 +145,8 @@ fn create(root: &Path, plan: &InitPlan, remote: Option<&str>) -> Result<()> {
         fs::create_dir_all(root.join(dir)).with_context(|| format!("cannot create {dir}/"))?;
     }
     // .fjord/ now exists: hold the vault lock until the first commit.
-    let _lock = VaultLock::acquire(root, fjord_git::wait_from_env())?;
+    let wait = fjord_git::wait_from_env();
+    let _lock = VaultLock::acquire(root, wait)?;
     for file in &plan.files {
         let path = root.join(&file.path);
         let mut handle = OpenOptions::new()
@@ -161,7 +162,7 @@ fn create(root: &Path, plan: &InitPlan, remote: Option<&str>) -> Result<()> {
     let git = Git::at(root);
     git.init(&plan.manifest.git.branch)?;
     let paths: Vec<&str> = plan.committed_paths().collect();
-    git.commit_paths(&paths, INIT_COMMIT_MESSAGE)?;
+    git.commit_paths(&paths, INIT_COMMIT_MESSAGE, wait)?;
     if let Some(url) = remote {
         git.remote_add(&plan.manifest.git.remote, url)?;
     }

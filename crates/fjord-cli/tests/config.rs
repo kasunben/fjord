@@ -158,15 +158,41 @@ fn held_lock_exits_4_without_changing_anything() {
     assert_eq!(manifest_text(&vault), before);
 }
 
+#[cfg(unix)]
 #[test]
 fn git_failure_restores_the_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_tmp, vault) = vault();
+    let before = manifest_text(&vault);
+    let hook = vault.join(".git/hooks/pre-commit");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    let out = fjord(&vault, &["config", "set", "raw.max_file_mb", "50"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stderr(&out).contains("restored"), "{}", stderr(&out));
+    assert_eq!(manifest_text(&vault), before);
+}
+
+#[test]
+fn a_stuck_git_lock_restores_the_file_and_exits_4() {
     let (_tmp, vault) = vault();
     let before = manifest_text(&vault);
     let index_lock = vault.join(".git/index.lock");
     fs::write(&index_lock, "").unwrap();
-    let out = fjord(&vault, &["config", "set", "raw.max_file_mb", "50"]);
-    fs::remove_file(&index_lock).unwrap();
-    assert_eq!(out.status.code(), Some(1));
+    let out = fjord_cmd(&[
+        "--vault",
+        vault.to_str().unwrap(),
+        "config",
+        "set",
+        "raw.max_file_mb",
+        "50",
+    ])
+    .env("FJORD_LOCK_WAIT_MS", "200")
+    .output()
+    .unwrap();
+    assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
     assert!(stderr(&out).contains("restored"), "{}", stderr(&out));
+    assert!(stderr(&out).contains("index.lock"), "{}", stderr(&out));
     assert_eq!(manifest_text(&vault), before);
 }

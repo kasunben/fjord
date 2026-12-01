@@ -408,19 +408,87 @@ fn waiting_capture_proceeds_when_the_lock_is_released() {
     assert_eq!(raw_files(&vault, "cli").len(), 1);
 }
 
+/// A pre-commit hook running `script`, which then refuses the commit.
+#[cfg(unix)]
+fn refuse_commits(vault: &Path, script: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let hook = vault.join(".git/hooks/pre-commit");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    fs::write(&hook, format!("#!/bin/sh\n{script}\nexit 1\n")).unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[cfg(unix)]
 #[test]
 fn git_failure_rolls_everything_back() {
     let (_tmp, vault) = vault();
-    let index_lock = vault.join(".git/index.lock");
-    fs::write(&index_lock, "").unwrap();
+    refuse_commits(&vault, "");
     let out = fjord(&["--vault", v(&vault), "capture", "--text", "x"]);
-    fs::remove_file(&index_lock).unwrap();
     assert_eq!(out.status.code(), Some(1));
     assert!(
         stderr(&out).contains("nothing was kept"),
         "{}",
         stderr(&out)
     );
+    assert!(raw_files(&vault, "cli").is_empty());
+    assert_eq!(git(&vault, &["status", "--porcelain"]), "");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_refusing_hook_is_not_tried_again() {
+    let (tmp, vault) = vault();
+    let runs = tmp.path().join("runs");
+    // Even one that talks about the index lock.
+    refuse_commits(
+        &vault,
+        &format!(
+            "echo run >> '{}'\necho 'fatal: .git/index.lock' >&2",
+            runs.display()
+        ),
+    );
+    let out = fjord_cmd(&["--vault", v(&vault), "capture", "--text", "x"])
+        .env("FJORD_LOCK_WAIT_MS", "5000")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(fs::read_to_string(runs).unwrap(), "run\n");
+}
+
+#[test]
+fn capture_waits_for_another_program_to_release_git() {
+    let (_tmp, vault) = vault();
+    let index_lock = vault.join(".git/index.lock");
+    fs::write(&index_lock, "").unwrap();
+    let mut child = fjord_cmd(&["--vault", v(&vault), "capture", "--text", "x"])
+        .env("FJORD_LOCK_WAIT_MS", "20000")
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(child.try_wait().unwrap().is_none(), "must wait for Git");
+    fs::remove_file(&index_lock).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(raw_files(&vault, "cli").len(), 1);
+    assert_eq!(git(&vault, &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn capture_gives_up_when_git_stays_locked() {
+    let (_tmp, vault) = vault();
+    let index_lock = vault.join(".git/index.lock");
+    fs::write(&index_lock, "").unwrap();
+    let out = fjord_cmd(&["--vault", v(&vault), "capture", "--text", "x"])
+        .env("FJORD_LOCK_WAIT_MS", "200")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
+    for part in ["nothing was kept", "another Git program", "index.lock"] {
+        assert!(stderr(&out).contains(part), "{}", stderr(&out));
+    }
+    assert!(index_lock.exists());
     assert!(raw_files(&vault, "cli").is_empty());
     assert_eq!(git(&vault, &["status", "--porcelain"]), "");
 }

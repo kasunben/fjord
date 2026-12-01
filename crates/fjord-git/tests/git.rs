@@ -1,6 +1,10 @@
 //! Integration tests for the Git wrapper, isolated from the user's Git config.
 
-use std::fs;
+use std::{
+    fs,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 use fjord_git::{FALLBACK_EMAIL, Git, GitError};
 
@@ -19,7 +23,8 @@ fn init_add_commit_without_identity_uses_fallback() {
     assert!(!git.has_identity());
 
     fs::write(dir.path().join("a.txt"), "hello\n").unwrap();
-    git.commit_paths(&["a.txt"], "first").unwrap();
+    git.commit_paths(&["a.txt"], "first", fjord_git::DEFAULT_WAIT)
+        .unwrap();
 
     let author = git.run("log", ["-1", "--format=%ae %s"]).unwrap();
     assert_eq!(author.trim(), format!("{FALLBACK_EMAIL} first"));
@@ -38,7 +43,8 @@ fn commit_uses_configured_identity() {
     assert!(git.has_identity());
 
     fs::write(dir.path().join("a.txt"), "hello\n").unwrap();
-    git.commit_paths(&["a.txt"], "first").unwrap();
+    git.commit_paths(&["a.txt"], "first", fjord_git::DEFAULT_WAIT)
+        .unwrap();
     let author = git.run("log", ["-1", "--format=%ae"]).unwrap();
     assert_eq!(author.trim(), "test@example.com");
 }
@@ -73,7 +79,8 @@ fn status_upstream_and_log() {
     let g = git(dir.path());
     g.init("main").unwrap();
     fs::write(dir.path().join("a.txt"), "a").unwrap();
-    g.commit_paths(&["a.txt"], "first").unwrap();
+    g.commit_paths(&["a.txt"], "first", fjord_git::DEFAULT_WAIT)
+        .unwrap();
     assert_eq!(g.branch().unwrap().as_deref(), Some("main"));
     assert_eq!(g.ahead_of_upstream().unwrap(), None);
     assert_eq!(g.remote_url("origin"), None);
@@ -96,8 +103,12 @@ fn status_upstream_and_log() {
     g.run("push", ["--quiet", "-u", "origin", "main"]).unwrap();
     assert_eq!(g.upstream().as_deref(), Some("origin/main"));
     assert_eq!(g.ahead_of_upstream().unwrap(), Some(0));
-    g.commit_paths(&["a.txt"], "second: with | odd chars")
-        .unwrap();
+    g.commit_paths(
+        &["a.txt"],
+        "second: with | odd chars",
+        fjord_git::DEFAULT_WAIT,
+    )
+    .unwrap();
     assert_eq!(g.ahead_of_upstream().unwrap(), Some(1));
 
     let log = g.log(10).unwrap();
@@ -118,8 +129,12 @@ fn blob_oids_cover_clean_dirty_untracked_and_deleted() {
         fs::write(dir.path().join(name), name).unwrap();
     }
     fs::write(dir.path().join(".gitignore"), "ignored.md\n").unwrap();
-    g.commit_paths(&["clean.md", "dirty.md", "gone.md", ".gitignore"], "seed")
-        .unwrap();
+    g.commit_paths(
+        &["clean.md", "dirty.md", "gone.md", ".gitignore"],
+        "seed",
+        fjord_git::DEFAULT_WAIT,
+    )
+    .unwrap();
     fs::write(dir.path().join("dirty.md"), "changed").unwrap();
     fs::remove_file(dir.path().join("gone.md")).unwrap();
     fs::create_dir(dir.path().join("sub")).unwrap();
@@ -173,7 +188,8 @@ fn only_writing_commands_rewrite_the_index() {
     g.init("main").unwrap();
     let page = dir.path().join("page.md");
     fs::write(&page, "text").unwrap();
-    g.commit_paths(&["page.md"], "seed").unwrap();
+    g.commit_paths(&["page.md"], "seed", fjord_git::DEFAULT_WAIT)
+        .unwrap();
     let index = dir.path().join(".git/index");
     let before = fs::read(&index).unwrap();
 
@@ -194,6 +210,92 @@ fn only_writing_commands_rewrite_the_index() {
         );
     }
     fs::write(&page, "more").unwrap();
-    g.commit_paths(&["page.md"], "change").unwrap();
+    g.commit_paths(&["page.md"], "change", fjord_git::DEFAULT_WAIT)
+        .unwrap();
     assert!(fs::read(&index).unwrap() != before, "a commit saves it");
+}
+
+/// A repository on `branch` with one commit and one new file, `new.md`.
+fn with_a_new_file(branch: &str) -> (tempfile::TempDir, Git) {
+    let dir = tempfile::tempdir().unwrap();
+    let g = git(dir.path());
+    g.init(branch).unwrap();
+    fs::write(dir.path().join("seed"), "").unwrap();
+    g.commit_paths(&["seed"], "seed", Duration::ZERO).unwrap();
+    fs::write(dir.path().join("new.md"), "x").unwrap();
+    (dir, g)
+}
+
+/// Remove `lock` after a moment, as a program that finishes would.
+fn release_soon(lock: PathBuf) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        fs::remove_file(lock).unwrap();
+    })
+}
+
+fn staged(g: &Git) -> String {
+    g.run("diff", ["--cached", "--name-only"]).unwrap()
+}
+
+#[test]
+fn a_commit_waits_for_the_index_to_be_unlocked() {
+    let (dir, g) = with_a_new_file("main");
+    let lock = dir.path().join(".git/index.lock");
+    fs::write(&lock, "").unwrap();
+    let release = release_soon(lock);
+    let started = Instant::now();
+    g.commit_paths(&["new.md"], "new", Duration::from_secs(10))
+        .unwrap();
+    assert!(started.elapsed() >= Duration::from_millis(300));
+    release.join().unwrap();
+    assert_eq!(g.log(1).unwrap()[0].subject, "new");
+}
+
+#[test]
+fn a_commit_gives_up_on_an_index_that_stays_locked() {
+    let (dir, g) = with_a_new_file("main");
+    let lock = dir.path().join(".git/index.lock");
+    fs::write(&lock, "").unwrap();
+    let wait = Duration::from_millis(300);
+    let started = Instant::now();
+    let err = g.commit_paths(&["new.md"], "new", wait).unwrap_err();
+    assert!(started.elapsed() >= wait);
+    assert!(matches!(err, GitError::Busy { .. }), "{err:?}");
+    let advice = format!("remove {}.", lock.display());
+    assert!(err.to_string().contains(&advice), "{err}");
+    assert!(lock.exists(), "another program's lock is never removed");
+    assert_eq!(g.log(5).unwrap().len(), 1);
+
+    // Nothing was staged, so there is nothing to wait for when undoing.
+    let started = Instant::now();
+    g.unstage(&["new.md"], Duration::from_secs(60)).unwrap();
+    assert!(started.elapsed() < Duration::from_secs(30));
+}
+
+#[test]
+fn unstage_waits_when_something_is_staged() {
+    let (dir, g) = with_a_new_file("main");
+    g.add(["new.md"], Duration::ZERO).unwrap();
+    let lock = dir.path().join(".git/index.lock");
+    fs::write(&lock, "").unwrap();
+    let err = g.unstage(&["new.md"], Duration::ZERO).unwrap_err();
+    assert!(matches!(err, GitError::Busy { .. }), "{err:?}");
+    let release = release_soon(lock);
+    g.unstage(&["new.md"], Duration::from_secs(10)).unwrap();
+    release.join().unwrap();
+    assert_eq!(staged(&g), "");
+}
+
+#[test]
+fn a_locked_ref_is_not_taken_for_the_index() {
+    // A branch called `index` is locked through a file called `index.lock`.
+    let (dir, g) = with_a_new_file("index");
+    fs::write(dir.path().join(".git/refs/heads/index.lock"), "").unwrap();
+    let started = Instant::now();
+    let err = g
+        .commit_paths(&["new.md"], "new", Duration::from_secs(60))
+        .unwrap_err();
+    assert!(matches!(err, GitError::Failed { .. }), "{err:?}");
+    assert!(started.elapsed() < Duration::from_secs(30), "not retried");
 }
