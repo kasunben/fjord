@@ -19,14 +19,17 @@ fjord-core.workspace = true
 fjord-git.workspace = true
 fjord-index.workspace = true
 getrandom = "0.4.3"
-rmcp = { version = "3.12.0", features = ["server", "transport-io", "macros"] }
+http-body-util = "0.1.5"
+hyper = { version = "1.13.0", features = ["server", "http1"] }
+hyper-util = { version = "0.1.21", features = ["tokio", "server-graceful", "http1"] }
+rmcp = { version = "3.12.0", features = ["server", "transport-io", "transport-streamable-http-server", "macros"] }
 schemars = "1"
 sha2 = "0.11.3"
 subtle = "2.6.1"
 zeroize = "1.9.1"
-tokio = { version = "1.54.1", features = ["rt", "macros", "io-std"] }
+tokio = { version = "1.54.1", features = ["rt", "macros", "io-std", "net", "signal", "time"] }
 
 [dev-dependencies]
 rmcp = { version = "3.12.0", features = ["client"] }
 tempfile = "3.27.0"
-tokio = { version = "1.54.1", features = ["rt", "macros", "io-util"] }
+tokio = { version = "1.54.1", features = ["rt", "macros", "io-util", "net", "sync", "time"] }

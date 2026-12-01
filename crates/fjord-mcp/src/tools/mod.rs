@@ -10,14 +10,17 @@ mod search;
 mod status;
 mod wiki_write;
 
-use std::{path::PathBuf, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use fjord_core::{
     access::{Preset, Tool},
     note::is_tag,
     zone::Zone,
 };
-use fjord_git::{Git, Vault, VaultLock};
+use fjord_git::{Git, Vault, VaultError, VaultLock};
 use fjord_index::Index;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -70,6 +73,23 @@ impl Context {
     /// The preset these tool calls act for.
     pub fn preset(&self) -> Preset {
         self.preset
+    }
+
+    /// The same vault and settings, for another preset. Only for a transport
+    /// that has authenticated the client.
+    pub(crate) fn with_preset(mut self, preset: Preset) -> Self {
+        self.preset = preset;
+        self
+    }
+
+    /// The vault's root folder.
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// The vault, for a transport setting itself up.
+    pub(crate) fn vault_for_server(&self) -> Result<Vault, VaultError> {
+        Vault::open_root(self.root.clone())
     }
 
     /// Refuse a tool the preset may not call. "Not allowed" is reported as

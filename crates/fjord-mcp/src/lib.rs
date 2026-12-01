@@ -7,6 +7,7 @@
 
 pub mod cursor;
 pub mod error;
+pub mod http;
 mod server;
 pub mod token;
 pub mod tools;
