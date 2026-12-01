@@ -5,6 +5,7 @@ mod config;
 mod doctor;
 mod init;
 mod log;
+mod notes;
 mod prompt;
 mod serve;
 mod status;
@@ -13,9 +14,13 @@ use std::{path::PathBuf, process::ExitCode};
 
 use clap::{Parser, Subcommand};
 use fjord_git::{GitError, LockError};
+use fjord_mcp::error::{ErrorCode, ToolError};
 
 /// Exit code for usage errors (`docs/CLI.md` §1.4).
 pub const EXIT_USAGE: u8 = 2;
+
+/// Exit code when something changed since it was read, or is ambiguous.
+pub const EXIT_CONFLICT: u8 = 3;
 
 /// Exit code when the vault is busy: another Fjord process holds its lock,
 /// or another program holds Git's index lock.
@@ -62,6 +67,10 @@ enum Command {
     Status(status::StatusArgs),
     /// Show vault history.
     Log(log::LogArgs),
+    /// Search the vault by keyword.
+    Search(notes::SearchArgs),
+    /// Print a note, by path or id.
+    Read(notes::ReadArgs),
     /// Show or change settings in fjord.json.
     Config(config::ConfigArgs),
     /// Check the vault and say in plain words what to fix.
@@ -127,6 +136,17 @@ fn is_busy(err: &anyhow::Error) -> bool {
     })
 }
 
+/// The exit code for a failed tool call (`docs/CLI.md` §1.4).
+fn tool_exit(error: &ToolError) -> u8 {
+    match error.code {
+        _ if error.is_busy() => EXIT_LOCKED,
+        ErrorCode::Conflict => EXIT_CONFLICT,
+        ErrorCode::NotFound => EXIT_NOT_FOUND,
+        ErrorCode::InvalidArgument => EXIT_USAGE,
+        ErrorCode::TooLarge | ErrorCode::RateLimited | ErrorCode::Internal => 1,
+    }
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let globals = Globals {
@@ -141,6 +161,8 @@ fn main() -> ExitCode {
         Command::Capture(args) => capture::run(args, globals),
         Command::Status(args) => status::run(args, globals),
         Command::Log(args) => log::run(args, globals),
+        Command::Search(args) => notes::search(args, globals),
+        Command::Read(args) => notes::read(args, globals),
         Command::Config(args) => config::run(args, globals),
         Command::Doctor(args) => doctor::run(args, globals),
         Command::Serve(args) => serve::run(args, globals),
@@ -150,6 +172,11 @@ fn main() -> ExitCode {
         // The report already explains each problem.
         Err(err) if err.downcast_ref::<doctor::Unhealthy>().is_some() => ExitCode::FAILURE,
         Err(err) => {
+            // A tool's message reads on its own; its code is the exit code.
+            if let Some(tool) = err.downcast_ref::<ToolError>() {
+                eprintln!("error: {}", tool.message);
+                return ExitCode::from(tool_exit(tool));
+            }
             eprintln!("error: {err:#}");
             if err.downcast_ref::<UsageError>().is_some() {
                 ExitCode::from(EXIT_USAGE)
