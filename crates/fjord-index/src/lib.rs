@@ -143,6 +143,8 @@ impl Index {
         // Overwrite what is deleted, so text that may not be indexed any
         // more (a page now `secret`, a dropped old index) does not linger.
         conn.pragma_update(None, "secure_delete", "ON")?;
+        // Temporary tables and sorting stay in memory, never in a file.
+        conn.pragma_update(None, "temp_store", "MEMORY")?;
         migrate(&conn)?;
         Ok(Self {
             conn,

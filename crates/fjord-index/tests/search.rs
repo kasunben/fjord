@@ -559,3 +559,149 @@ fn a_name_too_long_to_have_a_sidecar_is_unlabelled() {
     let found = index.search("zyzzyva", &SearchOptions::default()).unwrap();
     assert_eq!(paths(&found), [path.as_str()]);
 }
+
+/// A note of `words` filler words, with `inside` put after `before` of them.
+fn padded(before: usize, inside: &str, after: usize) -> String {
+    format!(
+        "{}{inside} {}",
+        "lorem ipsum ".repeat(before),
+        "dolor sit ".repeat(after)
+    )
+}
+
+fn sync_and_search(v: &Vault, query: &str) -> Vec<Hit> {
+    let mut index = v.index();
+    v.sync(&mut index);
+    index.search(query, &SearchOptions::default()).unwrap()
+}
+
+/// The note's own first line is its title, which would be excerpted instead
+/// of the body if it matched, so these notes start with one that does not.
+const HEADING: &str = "# Notes\n\n";
+
+#[test]
+fn a_note_with_a_huge_number_of_matches_is_excerpted_quickly() {
+    let v = Vault::new();
+    // FTS5's own excerpt of the whole note takes minutes: its time grows with
+    // the square of the matches. One-letter words are the densest text.
+    v.write("wiki/pod.md", &format!("{HEADING}{}", "a ".repeat(200_000)));
+    let mut index = v.index();
+    v.sync(&mut index);
+    let started = std::time::Instant::now();
+    let hits = index.search("a", &SearchOptions::default()).unwrap();
+    // About a tenth of a second in a debug build; pieces ten times larger
+    // take about three.
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(1),
+        "{:?}",
+        started.elapsed()
+    );
+    // The seeded note about "alpha" matches the prefix too, but ranks lower.
+    assert_eq!(hits[0].path, "wiki/pod.md");
+    assert!(
+        hits[0].snippet.contains("[a] [a] [a]"),
+        "{}",
+        hits[0].snippet
+    );
+    // Searching leaves the index open for the next sync.
+    v.sync(&mut index);
+}
+
+#[test]
+fn a_dense_note_just_under_the_whole_note_limit_is_excerpted_quickly() {
+    let v = Vault::new();
+    v.write("wiki/dense.md", &format!("{HEADING}{}", "a ".repeat(2_000)));
+    let mut index = v.index();
+    v.sync(&mut index);
+    let started = std::time::Instant::now();
+    let hits = index.search("a", &SearchOptions::default()).unwrap();
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    assert_eq!(hits[0].path, "wiki/dense.md");
+    assert!(
+        hits[0].snippet.contains("[a] [a] [a]"),
+        "{}",
+        hits[0].snippet
+    );
+}
+
+#[test]
+fn a_long_note_is_excerpted_around_its_first_match() {
+    let v = Vault::new();
+    // Past the first piece, so that the match is found in a later one.
+    v.write("wiki/long.md", &padded(7_000, "the quokka sat down", 3_000));
+    let hits = sync_and_search(&v, "quokka");
+    assert_eq!(paths(&hits), ["wiki/long.md"]);
+    let excerpt = &hits[0].snippet;
+    assert!(excerpt.contains("[quokka] sat down"), "{excerpt}");
+    assert!(excerpt.len() < 300, "{excerpt}");
+
+    // Every word of the query, with accents folded, as in a short note.
+    v.write("wiki/long.md", &padded(7_000, "the café quokka sat", 10));
+    let hits = sync_and_search(&v, "cafe quok");
+    assert!(
+        hits[0].snippet.contains("[café] [quokka]"),
+        "{}",
+        hits[0].snippet
+    );
+}
+
+#[test]
+fn the_words_of_a_query_may_be_in_different_pieces_of_a_long_note() {
+    let v = Vault::new();
+    // No piece holds both words: the first piece with either is shown.
+    let apart = format!(
+        "{HEADING}glacier {}survey {}",
+        "lorem ipsum ".repeat(5_000),
+        "dolor sit ".repeat(100)
+    );
+    v.write("wiki/apart.md", &apart);
+    let hits = sync_and_search(&v, "glacier survey");
+    assert_eq!(paths(&hits), ["wiki/apart.md"]);
+    assert!(hits[0].snippet.contains("[glacier]"), "{}", hits[0].snippet);
+
+    // A piece with both is preferred, wherever it is.
+    let together = format!(
+        "{HEADING}glacier {}glacier survey {}",
+        "lorem ipsum ".repeat(5_000),
+        "dolor sit ".repeat(100)
+    );
+    v.write("wiki/apart.md", &together);
+    let hits = sync_and_search(&v, "glacier survey");
+    assert!(
+        hits[0].snippet.contains("[glacier] [survey]"),
+        "{}",
+        hits[0].snippet
+    );
+}
+
+#[test]
+fn a_long_note_matching_in_its_title_is_excerpted_from_the_title() {
+    let v = Vault::new();
+    let body = padded(6_000, "end", 0);
+    v.write(
+        "wiki/handbook.md",
+        &format!("---\ntitle: Narwhal handbook\n---\n{body}"),
+    );
+    let hits = sync_and_search(&v, "narwhal");
+    assert_eq!(paths(&hits), ["wiki/handbook.md"]);
+    assert!(
+        hits[0].snippet.contains("[Narwhal] handbook"),
+        "{}",
+        hits[0].snippet
+    );
+}
+
+#[test]
+fn a_match_too_deep_in_a_long_note_shows_the_start_of_the_note() {
+    let v = Vault::new();
+    // More than the pieces tried, which together hold about a megabyte.
+    v.write("wiki/deep.md", &padded(100_000, "quokka", 0));
+    let hits = sync_and_search(&v, "quokka");
+    assert_eq!(paths(&hits), ["wiki/deep.md"], "still a hit");
+    let excerpt = &hits[0].snippet;
+    assert!(excerpt.starts_with("lorem ipsum lorem"), "{excerpt}");
+    assert!(
+        excerpt.ends_with('…') && !excerpt.contains('['),
+        "{excerpt}"
+    );
+}

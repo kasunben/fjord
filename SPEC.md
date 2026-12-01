@@ -1,6 +1,6 @@
 # FJORD — Technical Specification
 
-> **Spec Version:** 0.1.6
+> **Spec Version:** 0.1.7
 > **Status:** Draft. Becomes `1.0.0` once the baseline is agreed.
 > **Target Audience:** Human engineers and autonomous coding agents
 > **Delivery Plan:** [`docs/ROADMAP.md`](docs/ROADMAP.md) and [`docs/epics/`](docs/epics/)
@@ -385,6 +385,7 @@ Local stdio defaults to `owner`.
 * `secret` notes are never indexed; they are searched by keyword in memory only.
 * Data deleted from the index is overwritten, and each sync ends by emptying the write-ahead log (a later sync does it if a reader is in the way), so text that stops being indexable does not linger in the database files.
 * A server indexes only what its keys can decrypt.
+* Temporary tables and sorting stay in memory, never in a file.
 * With vault encryption off, a plain database relying on full-disk encryption is acceptable.
 
 ### 9.3 Search
@@ -395,6 +396,7 @@ Local stdio defaults to `owner`.
   * A sidecar change re-indexes its raw file. `secret` notes keep a metadata row only (path, zone, hashes, size, id and date): no title, tags, type, text or cache file.
   * A raw file takes the stricter of its sidecar's sensitivity and any label inside the file: captured content can raise the level but never lower it.
   * **Filters:** zones, tags (all must match), page type, and a date range with the offset applied. Undated notes never match a date filter.
+  * **Excerpts:** each hit has a short excerpt with matches in `[` `]`, made by FTS5's `snippet`, for the hits on the page asked for only. Its time grows with the square of the matches in one note, so a body over 4 KB is excerpted from its title or tags when they match, and otherwise from the first 4 KB piece of the body that matches every word, or failing that any word (up to about 1 MB, then the start of the body, without marks). Ranking and every excerpt of one search read the same snapshot of the index.
 * **Semantic:** `sqlite-vec` embeddings, local model by default. A cloud embedding service is treated like a cloud curator and limited by `max_sensitivity`.
 * **Graph:** `[[wikilinks]]`, Markdown links, tags and frontmatter relations in `nodes`/`edges` tables.
 
@@ -566,3 +568,4 @@ Before a milestone is marked complete, automated tests MUST verify the criteria 
 | 0.1.4 | 2026-12-01 | A raw file whose sidecar cannot be read counts as `secret`. |
 | 0.1.5 | 2026-12-01 | MVP HTTP endpoint: one hashed owner token, `Origin` and `Host` checks, `--expose` and `--allow-host`, graceful stop; Git index locking rules. |
 | 0.1.6 | 2026-12-01 | Keyword index rebuild: every file read again in one transaction under the vault lock; a damaged database is replaced. |
+| 0.1.7 | 2026-12-01 | Search excerpts stay fast for notes with many matches: long bodies are excerpted in pieces. Index temporary storage stays in memory. |
