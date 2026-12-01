@@ -3,6 +3,7 @@
 mod capture;
 mod config;
 mod doctor;
+mod index;
 mod init;
 mod log;
 mod notes;
@@ -71,6 +72,8 @@ enum Command {
     Search(notes::SearchArgs),
     /// Print a note, by path or id.
     Read(notes::ReadArgs),
+    /// Look after the search index.
+    Index(index::IndexArgs),
     /// Show or change settings in fjord.json.
     Config(config::ConfigArgs),
     /// Check the vault and say in plain words what to fix.
@@ -163,6 +166,7 @@ fn main() -> ExitCode {
         Command::Log(args) => log::run(args, globals),
         Command::Search(args) => notes::search(args, globals),
         Command::Read(args) => notes::read(args, globals),
+        Command::Index(args) => index::run(args, globals),
         Command::Config(args) => config::run(args, globals),
         Command::Doctor(args) => doctor::run(args, globals),
         Command::Serve(args) => serve::run(args, globals),

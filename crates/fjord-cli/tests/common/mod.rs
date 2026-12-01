@@ -6,7 +6,7 @@
 use std::{
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
-    process::{Child, ChildStdin, Command, Stdio},
+    process::{Child, ChildStdin, Command, Output, Stdio},
     sync::mpsc::{self, Receiver},
     thread,
     time::Duration,
@@ -115,4 +115,31 @@ impl Drop for Server {
     fn drop(&mut self) {
         let _ = self.child.kill();
     }
+}
+
+/// `fjord` on `vault`, with Git isolated from the user's config.
+pub fn command(vault: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_fjord"));
+    command
+        .arg("--vault")
+        .arg(vault)
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env_remove("FJORD_VAULT");
+    command
+}
+
+pub fn fjord(vault: &Path, args: &[&str]) -> Output {
+    command(vault, args).output().expect("run fjord")
+}
+
+/// What a command that must succeed printed.
+pub fn stdout(out: Output) -> String {
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap()
 }

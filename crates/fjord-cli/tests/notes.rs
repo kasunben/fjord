@@ -6,11 +6,11 @@ mod common;
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::{Command, Output, Stdio},
+    process::Stdio,
     time::Duration,
 };
 
-use common::{Server, vault};
+use common::{Server, command, fjord, stdout, vault};
 use fjord_git::VaultLock;
 use serde_json::{Value, json};
 
@@ -20,31 +20,6 @@ const SECRET: &str = "wiki/ice/safe.md";
 const LONG: &str = "wiki/long.md";
 const ESCAPE: &str = "wiki/escape.md";
 const SHARED_ID: &str = "01BX5ZZKBKACTAV9WEVGEMMVRZ";
-
-fn command(vault: &Path, args: &[&str]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_fjord"));
-    command
-        .arg("--vault")
-        .arg(vault)
-        .args(args)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env_remove("FJORD_VAULT");
-    command
-}
-
-fn fjord(vault: &Path, args: &[&str]) -> Output {
-    command(vault, args).output().expect("run fjord")
-}
-
-fn stdout(out: Output) -> String {
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout).unwrap()
-}
 
 fn printed_json(vault: &Path, args: &[&str]) -> Value {
     let text = stdout(fjord(vault, &[args, &["--json"][..]].concat()));
