@@ -82,6 +82,11 @@ impl Context {
         self
     }
 
+    /// How long each wait for another writer may take.
+    pub(crate) fn lock_wait(&self) -> Duration {
+        self.lock_wait
+    }
+
     /// The vault's root folder.
     pub(crate) fn root(&self) -> &Path {
         &self.root

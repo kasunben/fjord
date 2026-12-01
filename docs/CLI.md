@@ -286,7 +286,7 @@ To use it from an MCP client such as Claude Code, register the command `fjord --
 * `--allow-host` opens nothing to other machines; it only widens the names accepted, and the token and the `Origin` check still apply. Add only names you control or that resolve only on this machine. For a client in a container on Docker Desktop for macOS, which forwards `host.docker.internal` to the loopback address, run `fjord serve --http --allow-host host.docker.internal` and point the client at `http://host.docker.internal:8742/mcp`. Linux has not been tried: there that name usually leads to Docker's bridge address, where a loopback server does not listen.
 * There are no sessions: no `Mcp-Session-Id`, and `GET` and `DELETE` get 405. A missing or wrong token gets 401, and any path but `/mcp` 404. A request may be as large as a capture of `raw.max_file_mb` in base64 (the setting is read at start).
 * `--expose` permits an address other machines can reach and drops the `Host` check. The connection is not encrypted, and the server warns of it: put a TLS reverse proxy, Tailscale or WireGuard in front. OAuth for remote apps comes in M5.
-* Ctrl-C and `SIGTERM` stop the server: it takes no new connections and waits up to 10 s to answer requests in progress. A write still running then is finished, but its reply is lost.
+* Ctrl-C and `SIGTERM` stop the server: it takes no new connections, says that it is stopping (not with `-q`) and answers the requests in progress before it exits. With none in progress it exits at once. Otherwise it allows as long as a write can take: four times `FJORD_LOCK_WAIT_MS` plus 30 s (70 s by default). A request still running then gets no reply, though a write in progress is still finished. A second Ctrl-C does not hurry it.
 * Exits 2 for bad flags, or a non-loopback address without `--expose`; 1 when the address is in use, the token file cannot be used, or there is no terminal to show a new token on.
 
 With the server running, register it in Claude Code with:
@@ -302,6 +302,8 @@ fjord service uninstall
 fjord service status
 ```
 Run Fjord in the background using launchd (macOS) or systemd user services (Linux): the server, and from later milestones scheduled sync, digest and backups. Spec: §1.4.
+
+* The service definition gives the server at least its stop wait (see `fjord serve`) before killing it, through launchd's `ExitTimeOut` or systemd's `TimeoutStopSec`, so a write is not cut off half-way.
 
 ---
 

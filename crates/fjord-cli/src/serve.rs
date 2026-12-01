@@ -98,7 +98,7 @@ async fn serve_http(
         bail!(no_terminal(&root));
     }
     // Watch for the signals before saying that the server is ready.
-    let shutdown = shutdown_signal().context("cannot watch for signals")?;
+    let signal = shutdown_signal().context("cannot watch for signals")?;
     // Each request's token decides its preset; this one allows next to nothing.
     let context = tools::Context::new(root, Preset::Reader);
     // Listen first, so that no token is made for a server that cannot start.
@@ -122,7 +122,16 @@ async fn serve_http(
     if !quiet {
         eprintln!("Listening on {}", server.url());
     }
-    server.run(shutdown).await;
+    let longest = server.stop_wait().as_secs();
+    server
+        .run(async move {
+            signal.await;
+            if !quiet {
+                // A request in progress can take a while: this is no hang.
+                eprintln!("Stopping: finishing requests in progress (up to {longest} s).");
+            }
+        })
+        .await;
     Ok(())
 }
 

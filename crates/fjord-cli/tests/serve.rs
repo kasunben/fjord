@@ -274,6 +274,7 @@ fn http_serves_clients_holding_the_token_until_asked_to_stop() {
         "fjord.test",
     ];
     let mut child = serve_command(&vault, &[&["--http", "127.0.0.1:0"][..], &allowed].concat())
+        .env("FJORD_LOCK_WAIT_MS", "2000")
         .spawn()
         .unwrap();
     let stderr = child.stderr.take().unwrap();
@@ -323,8 +324,14 @@ fn http_serves_clients_holding_the_token_until_asked_to_stop() {
     }
     let _ = child.kill();
     assert!(status.expect("it stopped").success());
+    // The reader ends with the process, so this is everything it said.
+    let rest: Vec<String> = lines.iter().collect();
+    // Four waits of 2 s and 30 s more.
+    assert_eq!(
+        rest,
+        ["Stopping: finishing requests in progress (up to 38 s)."]
+    );
     // The token is never written out again.
-    let rest: Vec<String> = lines.try_iter().collect();
     assert!(rest.iter().all(|line| !line.contains(&token)), "{rest:?}");
 }
 

@@ -33,15 +33,18 @@ async fn start(vault: &Vault) -> Server {
 }
 
 async fn start_with(vault: &Vault, options: HttpOptions) -> Server {
+    start_waiting(vault, options, Duration::from_secs(20)).await
+}
+
+/// A server whose tools wait up to `lock_wait` for the vault and for Git.
+async fn start_waiting(vault: &Vault, options: HttpOptions, lock_wait: Duration) -> Server {
     let token = Tokens::of(vault.root())
         .create_owner(Duration::ZERO)
         .unwrap()
         .expect("a new token")
         .to_string();
     // A preset that may not read notes: only the token's preset counts.
-    let context = vault
-        .context(Preset::Reader)
-        .with_lock_wait(Duration::from_secs(20));
+    let context = vault.context(Preset::Reader).with_lock_wait(lock_wait);
     let server = HttpServer::bind(context, "127.0.0.1:0".parse().unwrap(), &options)
         .await
         .unwrap();
@@ -423,4 +426,57 @@ async fn stopping_finishes_the_requests_in_progress() {
     assert_ne!(reply.json()["result"]["isError"], true, "{}", reply.body);
     server.stopped.await.unwrap();
     assert!(vault.uncommitted().is_empty());
+}
+
+#[tokio::test]
+async fn a_slow_write_still_gets_its_reply_when_the_server_stops() {
+    let vault = Vault::new();
+    let lock_wait = Duration::from_secs(8);
+    let server = start_waiting(&vault, HttpOptions::default(), lock_wait).await;
+    // Another writer has the vault, then another program has Git's index:
+    // each within the wait, together well beyond it.
+    let held = VaultLock::acquire(vault.root(), Duration::ZERO).unwrap();
+    let index = vault.root().join(".git/index.lock");
+    fs::write(&index, "").unwrap();
+    let request = server.post(tool_call("fjord_capture", json!({ "text": "slow" })));
+    let waiting = tokio::spawn(send(server.addr, request));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    server.stop.send(()).unwrap();
+
+    tokio::time::sleep(Duration::from_millis(5_300)).await;
+    drop(held);
+    tokio::time::sleep(Duration::from_millis(5_500)).await;
+    assert!(!waiting.is_finished(), "still waiting for Git");
+    // A process ends when `run` returns, and the reply with it.
+    assert!(!server.stopped.is_finished(), "gave up on the request");
+    fs::remove_file(index).unwrap();
+
+    let reply = waiting.await.unwrap();
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert_ne!(reply.json()["result"]["isError"], true, "{}", reply.body);
+    server.stopped.await.unwrap();
+    assert!(vault.uncommitted().is_empty());
+}
+
+#[tokio::test]
+async fn idle_connections_do_not_delay_stopping() {
+    let vault = Vault::new();
+    let server = start(&vault).await;
+    // One connection that has finished a request and is kept open, and one
+    // that has sent nothing.
+    let mut used = TcpStream::connect(server.addr).await.unwrap();
+    let host = server.addr;
+    let request = format!("GET /other HTTP/1.1\r\nHost: {host}\r\n\r\n");
+    used.write_all(request.as_bytes()).await.unwrap();
+    let mut answer = [0; 512];
+    let read = used.read(&mut answer).await.unwrap();
+    assert!(answer[..read].starts_with(b"HTTP/1.1 404"));
+    let _silent = TcpStream::connect(server.addr).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    server.stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(3), server.stopped)
+        .await
+        .expect("stopped at once")
+        .unwrap();
 }

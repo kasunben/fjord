@@ -19,7 +19,7 @@ use std::{
 };
 
 use fjord_core::access::Preset;
-use fjord_git::VaultError;
+use fjord_git::{VaultError, wiki::MOST_WAITS};
 use http_body_util::{BodyExt, Full, combinators::BoxBody};
 use hyper::{
     HeaderMap, Request, Response, StatusCode,
@@ -49,8 +49,9 @@ pub const DEFAULT_ADDR: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALH
 /// how long an idle connection is kept.
 const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// How long a stopping server waits for requests in progress.
-const SHUTDOWN_WAIT: Duration = Duration::from_secs(10);
+/// Time a stopping server allows a request for its own work, beyond its
+/// waits for the vault and for Git.
+const STOP_SLACK: Duration = Duration::from_secs(30);
 
 /// How long to pause when a connection cannot be accepted.
 const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
@@ -157,6 +158,7 @@ pub struct HttpOptions {
 pub struct HttpServer {
     listener: TcpListener,
     addr: SocketAddr,
+    stop_wait: Duration,
     state: Arc<State>,
 }
 
@@ -185,6 +187,7 @@ impl HttpServer {
 
         let max_body = max_body_bytes(vault.manifest.raw.max_file_mb);
         let config = config(addr, &options.allow_hosts, max_body);
+        let stop_wait = stop_wait(context.lock_wait());
         let tokens = Tokens::of(context.root());
         // The owner's token is the only way in, and grants only this.
         let context = context.with_preset(Preset::Owner);
@@ -196,6 +199,7 @@ impl HttpServer {
         Ok(Self {
             listener,
             addr,
+            stop_wait,
             state: Arc::new(State { tokens, owner }),
         })
     }
@@ -205,13 +209,20 @@ impl HttpServer {
         self.addr
     }
 
+    /// The longest [`HttpServer::run`] takes to return once asked to stop,
+    /// which it does only while requests are in progress. Whatever stops the
+    /// process must allow it this long.
+    pub fn stop_wait(&self) -> Duration {
+        self.stop_wait
+    }
+
     /// The URL clients connect to.
     pub fn url(&self) -> String {
         format!("http://{}{MCP_PATH}", self.addr)
     }
 
-    /// Answer requests until `shutdown` resolves, then let those in progress
-    /// finish.
+    /// Answer requests until `shutdown` resolves, then take no more and wait
+    /// up to [`HttpServer::stop_wait`] to answer those in progress.
     pub async fn run(self, shutdown: impl Future<Output = ()>) {
         let connections = GracefulShutdown::new();
         let mut shutdown = pin!(shutdown);
@@ -242,9 +253,17 @@ impl HttpServer {
         drop(self.listener);
         tokio::select! {
             () = connections.shutdown() => {}
-            () = tokio::time::sleep(SHUTDOWN_WAIT) => {}
+            () = tokio::time::sleep(self.stop_wait) => {}
         }
     }
+}
+
+/// How long a stopping server waits for requests in progress: as long as a
+/// write may, when each of its waits may take `lock_wait`.
+fn stop_wait(lock_wait: Duration) -> Duration {
+    lock_wait
+        .saturating_mul(MOST_WAITS)
+        .saturating_add(STOP_SLACK)
 }
 
 /// How rmcp checks and answers the requests that get past authentication.
@@ -430,6 +449,14 @@ mod tests {
             let err = bad.parse::<HostName>().unwrap_err();
             assert!(err.contains("without a port"), "{bad}: {err}");
         }
+    }
+
+    #[test]
+    fn stopping_allows_for_every_wait_a_write_may_make() {
+        let default = stop_wait(fjord_git::DEFAULT_WAIT);
+        assert_eq!(default, Duration::from_secs(4 * 10 + 30));
+        assert_eq!(stop_wait(Duration::ZERO), STOP_SLACK);
+        assert_eq!(stop_wait(Duration::MAX), Duration::MAX);
     }
 
     #[test]

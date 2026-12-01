@@ -124,6 +124,18 @@ impl From<GitError> for WriteError {
     }
 }
 
+/// The most times one write may wait up to its `lock_wait`. This is the
+/// longest write, a page with an uncommitted edit, waiting in turn for:
+///
+/// 1. the vault lock;
+/// 2. Git's index, to save that edit;
+/// 3. Git's index, to commit the new page;
+/// 4. Git's index, to undo that commit when it fails.
+///
+/// Every other write waits no more often. Count again when [`write_page`] or
+/// another write gains a wait.
+pub const MOST_WAITS: u32 = 4;
+
 /// Create or replace one wiki page and commit it.
 pub fn write_page(vault: &Vault, git: &Git, request: &Request<'_>) -> Result<Written, WriteError> {
     let path = request.path;
