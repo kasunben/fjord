@@ -509,9 +509,13 @@ impl Git {
         command
     }
 
+    /// A `git` command in the working tree. It takes Git's index lock only
+    /// to write: commands that read, `status` among them, do not save what
+    /// they refresh, so they never make a commit running alongside fail.
     fn command(&self) -> Command {
         let mut command = base_command();
         command.current_dir(&self.dir);
+        command.env("GIT_OPTIONAL_LOCKS", "0");
         command.envs(self.env.iter().map(|(k, v)| (k, v)));
         command
     }

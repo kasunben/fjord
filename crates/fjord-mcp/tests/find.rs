@@ -461,3 +461,30 @@ async fn raw_files_with_unreadable_sidecars_are_secret() {
         }
     }
 }
+
+#[tokio::test]
+async fn reading_tools_leave_gits_index_alone() {
+    let vault = Vault::new();
+    let client = vault.client(Preset::Owner).await;
+    let index = vault.root().join(".git/index");
+    let before = fs::read(&index).unwrap();
+    for (tool, args) in [
+        ("fjord_search", json!({ "query": "fjord" })),
+        ("fjord_list", json!({})),
+        ("fjord_status", json!({})),
+    ] {
+        // A tracked file with a new time makes `git status` want to rewrite
+        // the index, taking the lock your own commit needs.
+        fs::File::options()
+            .write(true)
+            .open(vault.root().join("wiki/journal/trip.md"))
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000))
+            .unwrap();
+        client.ok(tool, args).await;
+        assert!(
+            fs::read(&index).unwrap() == before,
+            "{tool} rewrote the index"
+        );
+    }
+}

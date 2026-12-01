@@ -335,9 +335,7 @@ fn check_labels(vault: &Vault, verbose: bool, checks: &mut Vec<Check>) {
         .ignore_rules()
         .map_err(anyhow::Error::new)
         .and_then(|rules| {
-            // Doctor only looks: `git status` must not rewrite the index, which
-            // takes the lock a running capture or wiki write needs.
-            let git = Git::at(&vault.root).env("GIT_OPTIONAL_LOCKS", "0");
+            let git = Git::at(&vault.root);
             Ok(unreadable_labels(&git, &vault.manifest, &rules)?)
         });
     let found = match found {

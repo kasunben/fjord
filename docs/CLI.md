@@ -35,6 +35,7 @@ This is the **single source of truth** for the `fjord` command line. [`SPEC.md`]
 * Only one Fjord process writes to a vault at a time. Writing commands hold an OS lock on `.fjord/lock`, which is released automatically when the process ends, so a crash never leaves the vault locked.
 * Every writing command ends in exactly one Git commit containing only the files it wrote. Anything you have staged yourself is left staged and out of Fjord's commit.
 * If the commit fails, the files the command wrote are removed, so the vault is left as it was.
+* Fjord takes Git's own index lock only to write. Commands and MCP tools that only read (`status`, `doctor`, search, list, read) never take it, so they cannot make a commit, yours or Fjord's, fail with `index.lock` exists.
 
 ### 1.4 Exit Codes
 | Code | Meaning |

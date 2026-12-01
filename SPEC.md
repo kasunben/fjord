@@ -408,6 +408,8 @@ A committed, encrypted ledger records processed raw files and the wiki pages the
 ### 10.2 Single Writer
 One Fjord process writes to a vault at a time. The CLI hands work to a running Fjord server when there is one; otherwise it holds `.fjord/lock` (with its PID).
 
+Fjord takes Git's index lock only to write. Reading never takes it (`GIT_OPTIONAL_LOCKS=0`), so looking at a vault never makes a commit fail on that lock, whether the commit is Fjord's or the owner's own.
+
 ### 10.3 Push and Pull
 * Commit locally after every operation.
 * Push after `git.push_idle_seconds` without activity, or on a schedule.

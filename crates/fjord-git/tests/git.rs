@@ -157,3 +157,43 @@ fn hashes_thousands_of_changed_files() {
         .expect("hashing finished");
     assert_eq!(count.unwrap(), 5000);
 }
+
+/// Give an unchanged file a new time, so `git status` wants to save what it
+/// finds in the index, which takes `index.lock`.
+fn touch(path: &std::path::Path) {
+    let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+    let file = fs::File::options().write(true).open(path).unwrap();
+    file.set_modified(time).unwrap();
+}
+
+#[test]
+fn only_writing_commands_rewrite_the_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let g = git(dir.path());
+    g.init("main").unwrap();
+    let page = dir.path().join("page.md");
+    fs::write(&page, "text").unwrap();
+    g.commit_paths(&["page.md"], "seed").unwrap();
+    let index = dir.path().join(".git/index");
+    let before = fs::read(&index).unwrap();
+
+    type Call = fn(&Git);
+    let calls: [(&str, Call); 3] = [
+        ("status_entries", |g| {
+            assert!(g.status_entries().unwrap().is_empty())
+        }),
+        ("is_clean", |g| assert!(g.is_clean("page.md").unwrap())),
+        ("blob_oids", |g| assert_eq!(g.blob_oids().unwrap().len(), 1)),
+    ];
+    for (name, call) in calls {
+        touch(&page);
+        call(&g);
+        assert!(
+            fs::read(&index).unwrap() == before,
+            "{name} rewrote the index"
+        );
+    }
+    fs::write(&page, "more").unwrap();
+    g.commit_paths(&["page.md"], "change").unwrap();
+    assert!(fs::read(&index).unwrap() != before, "a commit saves it");
+}

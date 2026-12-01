@@ -240,3 +240,23 @@ fn log_limit_zero_is_a_usage_error() {
 fn quiet_and_verbose_conflict() {
     assert_eq!(fjord(&["-q", "-v", "status"]).status.code(), Some(2));
 }
+
+#[test]
+fn status_leaves_gits_index_alone() {
+    let f = Fixture::new();
+    // A tracked file with a new time makes `git status` want to rewrite the
+    // index, taking the lock a commit needs.
+    fs::File::options()
+        .write(true)
+        .open(f.vault.join("fjord.json"))
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000))
+        .unwrap();
+    let index = f.vault.join(".git/index");
+    let before = fs::read(&index).unwrap();
+    ok(&["--vault", f.v(), "status"]);
+    assert!(
+        fs::read(&index).unwrap() == before,
+        "the index was rewritten"
+    );
+}
