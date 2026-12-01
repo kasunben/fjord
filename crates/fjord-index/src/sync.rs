@@ -56,6 +56,17 @@ impl Index {
         manifest: &Manifest,
         rules: &IgnoreRules,
     ) -> Result<SyncReport, IndexError> {
+        self.sync_files(manifest, rules, false)
+    }
+
+    /// A sync that first, if `afresh`, empties the index in the same
+    /// transaction, so that every file is read and extracted again.
+    pub(crate) fn sync_files(
+        &mut self,
+        manifest: &Manifest,
+        rules: &IgnoreRules,
+        afresh: bool,
+    ) -> Result<SyncReport, IndexError> {
         let oids = self.git.blob_oids()?;
         let current: BTreeMap<String, Current> = oids
             .iter()
@@ -88,6 +99,9 @@ impl Index {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if afresh {
+            crate::create_tables(&tx)?;
+        }
         let stored: BTreeMap<String, (String, Option<String>)> = {
             let mut stmt = tx.prepare("SELECT path, blob_oid, meta_oid FROM documents")?;
             stmt.query_map([], |row| Ok((row.get(0)?, (row.get(1)?, row.get(2)?))))?
@@ -102,7 +116,7 @@ impl Index {
                     report.unchanged += 1;
                 }
                 existing => {
-                    index_file(&tx, &self.root, path, cur, &now)?;
+                    index_file(&tx, &self.root, path, cur, &now, afresh)?;
                     if existing.is_some() {
                         report.updated.push(path.clone());
                     } else {
@@ -133,13 +147,15 @@ impl Index {
     }
 }
 
-/// Read one file, extract its text, and write its rows and cache entry.
+/// Read one file, extract its text, and write its rows and cache entry. An
+/// entry already cached for the same content is kept unless `afresh`.
 fn index_file(
     tx: &Transaction<'_>,
     root: &Path,
     path: &str,
     cur: &Current,
     now: &str,
+    afresh: bool,
 ) -> Result<(), IndexError> {
     let bytes = fs::read(root.join(path)).map_err(|source| IndexError::Io {
         path: path.into(),
@@ -166,7 +182,7 @@ fn index_file(
             params![path, e.title, e.tags.join(" "), e.body],
         )?;
         let file = root.join(CACHE_DIR).join(format!("{sha256}.txt"));
-        if !file.exists() {
+        if afresh || !file.exists() {
             fs::write(&file, &e.body).map_err(|source| IndexError::Io {
                 path: format!("{CACHE_DIR}/{sha256}.txt"),
                 source,

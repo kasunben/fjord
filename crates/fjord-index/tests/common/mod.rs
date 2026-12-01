@@ -87,3 +87,20 @@ impl Vault {
         Index::open(self.root()).unwrap()
     }
 }
+
+/// Fail if `word` is anywhere in the index database or its cache.
+pub fn assert_not_on_disk(v: &Vault, word: &str) {
+    for dir in [".fjord", fjord_index::CACHE_DIR] {
+        for entry in fs::read_dir(v.root().join(dir)).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_file() {
+                let bytes = fs::read(&path).unwrap();
+                assert!(
+                    !bytes.windows(word.len()).any(|w| w == word.as_bytes()),
+                    "{word} is still in {}",
+                    path.display()
+                );
+            }
+        }
+    }
+}

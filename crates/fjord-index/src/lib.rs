@@ -8,6 +8,7 @@
 //! `secret` notes are never indexed (§9.2). Until vault encryption arrives
 //! (M2) the database is plain SQLite.
 
+mod rebuild;
 mod search;
 mod sync;
 
@@ -20,6 +21,7 @@ use fjord_core::{access::Sensitivity, zone::Zone};
 use fjord_git::{Git, GitError};
 use rusqlite::{Connection, OptionalExtension, params};
 
+pub use rebuild::{Rebuilt, rebuild};
 pub use search::{Filter, Hit, SearchOptions};
 pub use sync::{SyncReport, indexable, unreadable_labels};
 
@@ -38,6 +40,8 @@ pub const SCHEMA_VERSION: i64 = 5;
 pub enum IndexError {
     /// The database reported an error.
     Sqlite(rusqlite::Error),
+    /// The database failed its own consistency check.
+    Damaged,
     /// Git could not list the vault's files.
     Git(GitError),
     /// A file could not be read or written.
@@ -53,6 +57,7 @@ impl fmt::Display for IndexError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             IndexError::Sqlite(e) => write!(f, "index database error: {e}"),
+            IndexError::Damaged => write!(f, "the index database is damaged"),
             IndexError::Git(e) => write!(f, "{e}"),
             IndexError::Io { path, source } => write!(f, "cannot read or write {path}: {source}"),
         }
@@ -63,6 +68,7 @@ impl std::error::Error for IndexError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             IndexError::Sqlite(e) => Some(e),
+            IndexError::Damaged => None,
             IndexError::Git(e) => Some(e),
             IndexError::Io { source, .. } => Some(source),
         }
@@ -216,8 +222,18 @@ fn migrate(conn: &Connection) -> Result<(), IndexError> {
         .and_then(|v| v.parse().ok());
     if version != Some(SCHEMA_VERSION) {
         // The index is a cache: start again from scratch.
-        conn.execute_batch(
-            "DROP TABLE IF EXISTS documents;
+        let tx = conn.unchecked_transaction()?;
+        create_tables(&tx)?;
+        tx.commit()?;
+    }
+    Ok(())
+}
+
+/// Drop the indexed data and create empty tables. Call in a transaction, so
+/// that no reader sees them half made.
+fn create_tables(conn: &Connection) -> Result<(), IndexError> {
+    conn.execute_batch(
+        "DROP TABLE IF EXISTS documents;
              DROP TABLE IF EXISTS fts;
              CREATE TABLE documents (
                path TEXT PRIMARY KEY,
@@ -243,13 +259,12 @@ fn migrate(conn: &Connection) -> Result<(), IndexError> {
                tokenize = 'unicode61 remove_diacritics 2'
              );
              INSERT INTO fts (fts, rank) VALUES ('secure-delete', 1);",
-        )?;
-        conn.execute(
-            "INSERT INTO meta (key, value) VALUES ('schema_version', ?1)
-             ON CONFLICT(key) DO UPDATE SET value = ?1",
-            params![SCHEMA_VERSION.to_string()],
-        )?;
-    }
+    )?;
+    conn.execute(
+        "INSERT INTO meta (key, value) VALUES ('schema_version', ?1)
+         ON CONFLICT(key) DO UPDATE SET value = ?1",
+        params![SCHEMA_VERSION.to_string()],
+    )?;
     Ok(())
 }
 

@@ -4,7 +4,7 @@ mod common;
 
 use std::fs;
 
-use common::Vault;
+use common::{Vault, assert_not_on_disk};
 use fjord_core::zone::Zone;
 
 fn s(items: &[&str]) -> Vec<String> {
@@ -158,23 +158,6 @@ fn index_survives_reopen_and_rebuilds_on_schema_change() {
     drop(conn);
     let mut index = v.index();
     assert_eq!(v.sync(&mut index).added.len(), 4, "old schema is rebuilt");
-}
-
-/// Fail if `word` is anywhere in the index database or its cache.
-fn assert_not_on_disk(v: &Vault, word: &str) {
-    for dir in [".fjord", fjord_index::CACHE_DIR] {
-        for entry in fs::read_dir(v.root().join(dir)).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_file() {
-                let bytes = fs::read(&path).unwrap();
-                assert!(
-                    !bytes.windows(word.len()).any(|w| w == word.as_bytes()),
-                    "{word} is still in {}",
-                    path.display()
-                );
-            }
-        }
-    }
 }
 
 #[test]
