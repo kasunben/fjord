@@ -339,6 +339,7 @@ Run Fjord in the background using launchd (macOS) or systemd user services (Linu
 * `uninstall` and `status` need no vault to open: when `--vault` names a folder that was moved or deleted, they still find its service by that path, spelled as `install` saw it (symlinks in the parent folders resolved). `install` does need the vault.
 * `status` says whether the service is installed and running (`--json`: `manager`, `installed`, `running`, `state`, `definition`). Under launchd `running` is true only while the service's state is `running`: one that is loaded but waiting to restart after a crash is installed, not running, and `state` says what it is.
 * Revoking the token (see `fjord serve`) while the service runs leaves it with no token at its next start, and a service has no terminal to show a new one on, so the server exits 6. systemd does not restart on 6 (`RestartPreventExitStatus=6`): `systemctl --user status` shows it failed until you make a new token in a terminal and run `fjord service install` again, which starts it. launchd cannot tell exit codes apart: it tries again every ten seconds, adding a line to `service.err.log` each time, and the server starts by itself once the new token exists.
+* Only the launchd path has been tried against a real manager. The systemd unit is checked as rendered text and the Linux commands only through their code, not on a live system.
 * Exits 2 for a bad `--http` address or port `0`; 6 when the vault has no token yet; 1 when launchd or systemd refuses.
 
 ---
