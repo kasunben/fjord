@@ -214,6 +214,13 @@ fn install(root: PathBuf, args: InstallArgs, globals: &Globals) -> Result<()> {
     }
     // A background server is never given --expose: it stays on loopback.
     check_address(addr, false).map_err(|e| crate::UsageError(e.to_string()))?;
+    // Neither a plist nor a unit can hold a control character, and a path
+    // changed to fit would name a folder that is not there.
+    if root.to_string_lossy().chars().any(char::is_control) {
+        bail!(
+            "the vault's path has a control character, which a service definition cannot hold: {root:?}"
+        );
+    }
     // A server with no token refuses to start without a terminal to show
     // the first one in; say so now rather than crash-loop.
     if !Tokens::of(&root).exist()? {
@@ -541,14 +548,14 @@ fn render_unit(target: &Target) -> String {
          \n\
          [Install]\n\
          WantedBy=default.target\n",
-        one_line(&target.root.display().to_string()),
+        systemd_path(&target.root.display().to_string()),
         target
             .program_args()
             .iter()
             .map(|arg| systemd_quote(arg))
             .collect::<Vec<_>>()
             .join(" "),
-        systemd_quote(&target.root.display().to_string()),
+        systemd_path(&target.root.display().to_string()),
         target.stop_secs,
         target.lock_wait_ms,
     )
@@ -571,7 +578,9 @@ fn xml_escape(text: &str) -> String {
 }
 
 /// systemd splits `ExecStart` like a shell command line: double quotes keep
-/// a token together, and `\` or `"` inside one must be escaped. Control
+/// a token together, and `\` or `"` inside one must be escaped. Quotes do
+/// not stop systemd reading `%` as a specifier (`%h`, `%n`) or `$` as a
+/// variable (`$HOME`): a literal one is written `%%` or `$$`. Control
 /// characters cannot stand in a unit file at all.
 fn systemd_quote(token: &str) -> String {
     let mut out = String::with_capacity(token.len() + 2);
@@ -582,6 +591,10 @@ fn systemd_quote(token: &str) -> String {
                 out.push('\\');
                 out.push(c);
             }
+            '%' | '$' => {
+                out.push(c);
+                out.push(c);
+            }
             c if c.is_control() => out.push('?'),
             c => out.push(c),
         }
@@ -590,11 +603,20 @@ fn systemd_quote(token: &str) -> String {
     out
 }
 
-/// A unit file is one line per setting: a path must not pretend to be more.
-fn one_line(text: &str) -> String {
-    text.chars()
-        .map(|c| if c.is_control() { '?' } else { c })
-        .collect()
+/// A path in a setting that takes the rest of the line as it stands, such as
+/// `WorkingDirectory=` or `Description=`: quotes are not stripped there, so
+/// none are written, and a unit file has one line per setting, so a path
+/// must not pretend to be more. Specifiers still apply: `%` is written `%%`.
+fn systemd_path(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '%' => out.push_str("%%"),
+            c if c.is_control() => out.push('?'),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -671,7 +693,6 @@ mod tests {
         // Real tabs, not the letters: plutil would call the rest garbage.
         assert!(!plist.contains(r"\t"));
         assert!(plist.contains("\t<key>RunAtLoad</key>"));
-        assert!(plist.contains("<key>RunAtLoad</key>"));
         assert!(plist.contains("<key>SuccessfulExit</key>"));
         assert!(plist.contains("<integer>71</integer>"));
         assert!(plist.contains("<string>/usr/local/bin/fjord</string>"));
@@ -709,6 +730,30 @@ mod tests {
         );
         assert!(wild.lines().all(|l| !l.starts_with('"')));
         assert!(wild.contains(r#""a?b\\c\"d""#));
+    }
+
+    #[test]
+    fn the_unit_keeps_systemd_from_reading_a_path_as_markup() {
+        let unit = render_unit(&target("127.0.0.1:8742"));
+        // WorkingDirectory takes the line as it stands: quotes would be part
+        // of the path, so there are none, and a space needs none.
+        assert!(unit.contains("\nWorkingDirectory=/home/me/My Vault\n"));
+        assert!(unit.contains("Description=Fjord MCP server for the vault at /home/me/My Vault\n"));
+
+        // `%` is a specifier and `$` a variable even inside quotes.
+        let odd = render_unit(&{
+            let mut t = target("127.0.0.1:8742");
+            t.root = "/v/100%h/$HOME".into();
+            t
+        });
+        assert!(odd.contains("\"/v/100%%h/$$HOME\""), "{odd}");
+        assert!(
+            odd.contains("\nWorkingDirectory=/v/100%%h/$HOME\n"),
+            "{odd}"
+        );
+        assert!(odd.contains("vault at /v/100%%h/$HOME\n"), "{odd}");
+        // No bare `%` is left anywhere in the unit.
+        assert!(!odd.replace("%%", "").contains('%'), "{odd}");
     }
 
     #[test]
