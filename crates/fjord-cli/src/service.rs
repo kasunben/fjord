@@ -1,0 +1,713 @@
+//! `fjord service` (`docs/CLI.md` §5, `SPEC.md` §1.4): run the MCP HTTP
+//! server in the background with launchd (macOS) or systemd (Linux).
+//!
+//! Definitions name the server after the vault, so one vault has one
+//! service. Nothing about the server's address, path or logs leaves this
+//! machine, and no note content or token is ever written to a definition.
+
+use std::{
+    fs,
+    net::SocketAddr,
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+use anyhow::{Context as _, Result, bail};
+use clap::{Args, Subcommand};
+use fjord_git::Vault;
+use fjord_mcp::{
+    http::{DEFAULT_ADDR, check_address, stop_wait},
+    token::Tokens,
+};
+
+use crate::Globals;
+
+/// How long a definition waits for the server's own stop wait, in seconds,
+/// when the manager needs a whole number: one second over, to be the last
+/// one to give up.
+const STOP_SLACK_SECS: u64 = 1;
+
+/// Arguments for `fjord service`.
+#[derive(Debug, Args)]
+pub struct ServiceArgs {
+    #[command(subcommand)]
+    command: ServiceCommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum ServiceCommand {
+    /// Run the MCP server in the background, and start it at login.
+    Install(InstallArgs),
+    /// Stop the background server and remove its definition.
+    Uninstall,
+    /// Say whether the background server is installed, and whether it runs.
+    Status,
+}
+
+/// Arguments for `fjord service install`.
+#[derive(Debug, Args)]
+struct InstallArgs {
+    /// Serve over HTTP on this address; loopback only. Needs a fixed port.
+    #[arg(
+        long,
+        value_name = "ADDR",
+        num_args = 0..=1,
+        default_missing_value = "127.0.0.1:8742"
+    )]
+    http: Option<SocketAddr>,
+}
+
+/// What runs background services on this machine. Every command handles
+/// both, though only the host's own is ever made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(
+    dead_code,
+    reason = "only the host's manager is made, both are handled"
+)]
+enum Manager {
+    /// macOS: a user agent in `~/Library/LaunchAgents`, per user at login.
+    Launchd,
+    /// Linux: a unit in `~/.config/systemd/user`, per user at login.
+    Systemd,
+}
+
+impl Manager {
+    fn current() -> Result<Self> {
+        #[cfg(target_os = "macos")]
+        {
+            Ok(Self::Launchd)
+        }
+        #[cfg(target_os = "linux")]
+        {
+            Ok(Self::Systemd)
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        {
+            bail!("running Fjord in the background is supported on macOS and Linux only")
+        }
+    }
+}
+
+/// Everything a definition needs, decided at install.
+#[derive(Debug)]
+struct Target {
+    /// The canonical vault root.
+    root: PathBuf,
+    /// This `fjord` binary, so the service runs the same program the
+    /// installer used. Update with `fjord service install` again.
+    exe: PathBuf,
+    /// Eight hex digits of the root, so one vault has one service and the
+    /// name never depends on the folder's spelling outside the root.
+    slug: String,
+    /// Where the server listens. Always loopback.
+    addr: SocketAddr,
+    /// `FJORD_LOCK_WAIT_MS` the service is given, so its stop wait and the
+    /// definition's timeout agree.
+    lock_wait_ms: u64,
+    /// Seconds a manager must allow the server before killing it.
+    stop_secs: u64,
+}
+
+impl Target {
+    fn new(root: PathBuf, addr: SocketAddr) -> Result<Self> {
+        let exe = std::env::current_exe().context("cannot find this fjord program")?;
+        let lock_wait = fjord_git::wait_from_env();
+        let stop = stop_wait(lock_wait);
+        // Round the stop wait up to a whole second, then add a second, so
+        // the manager kills the server only after it gave up itself.
+        let stop_secs = stop
+            .as_millis()
+            .div_ceil(1_000)
+            .saturating_add(u128::from(STOP_SLACK_SECS))
+            .min(u64::MAX as u128) as u64;
+        Ok(Self {
+            slug: slug_of(&root),
+            root,
+            exe,
+            addr,
+            lock_wait_ms: lock_wait.as_millis().min(u64::MAX as u128) as u64,
+            stop_secs,
+        })
+    }
+
+    /// What the service runs: `fjord --vault <root> serve --http <addr>`.
+    fn program_args(&self) -> Vec<String> {
+        vec![
+            self.exe.display().to_string(),
+            "--vault".into(),
+            self.root.display().to_string(),
+            "serve".into(),
+            "--http".into(),
+            self.addr.to_string(),
+        ]
+    }
+
+    /// Where the server's own standard output and error go. `.fjord/` is
+    /// gitignored and its logs hold only the server's few plain messages.
+    fn out_log(&self) -> PathBuf {
+        self.root.join(".fjord/service.out.log")
+    }
+
+    fn err_log(&self) -> PathBuf {
+        self.root.join(".fjord/service.err.log")
+    }
+
+    /// The launchd label, or the systemd unit name without its suffix.
+    fn service_name(&self) -> String {
+        format!("dev.fjord.server-{}", self.slug)
+    }
+
+    fn unit_name(&self) -> String {
+        format!("fjord-{}.service", self.slug)
+    }
+
+    /// Where this machine keeps the definition for this service.
+    fn definition_path(&self) -> Result<PathBuf> {
+        let home = home()?;
+        match Manager::current()? {
+            Manager::Launchd => Ok(home
+                .join("Library/LaunchAgents")
+                .join(format!("{}.plist", self.service_name()))),
+            Manager::Systemd => Ok(home.join(".config/systemd/user").join(self.unit_name())),
+        }
+    }
+}
+
+/// Eight hex digits that name this vault among the others on one machine.
+/// FNV-1a: any stable hash would do; nothing here is secret or contested.
+fn slug_of(root: &Path) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in root.as_os_str().as_encoded_bytes() {
+        hash = (hash ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3);
+    }
+    format!("{hash:016x}")[..8].to_owned()
+}
+
+fn home() -> Result<PathBuf> {
+    let home =
+        std::env::var_os("HOME").context("HOME is not set: cannot find this user's folders")?;
+    Ok(PathBuf::from(home))
+}
+
+/// Run `fjord service`.
+pub fn run(args: ServiceArgs, globals: Globals) -> Result<()> {
+    let found = Vault::open(globals.vault.as_deref())?;
+    let root = found
+        .root
+        .canonicalize()
+        .with_context(|| format!("cannot open {}", found.root.display()))?;
+    match args.command {
+        ServiceCommand::Install(args) => install(root, args, &globals),
+        ServiceCommand::Uninstall => uninstall(&root, &globals),
+        ServiceCommand::Status => status(&root, &globals),
+    }
+}
+
+fn install(root: PathBuf, args: InstallArgs, globals: &Globals) -> Result<()> {
+    let addr = args.http.unwrap_or(DEFAULT_ADDR);
+    if addr.port() == 0 {
+        return Err(crate::UsageError(
+            "the background server needs a fixed port; give one, such as 127.0.0.1:8742".into(),
+        )
+        .into());
+    }
+    // A background server is never given --expose: it stays on loopback.
+    check_address(addr, false).map_err(|e| crate::UsageError(e.to_string()))?;
+    // A server with no token refuses to start without a terminal to show
+    // the first one in; say so now rather than crash-loop.
+    if !Tokens::of(&root).exist()? {
+        bail!(
+            "this vault has no owner token yet, and a new one is shown only in a terminal. \
+             Run `fjord --vault '{}' serve --http` in a terminal once, then install again.",
+            root.display()
+        );
+    }
+    let target = Target::new(root, addr)?;
+    fs::create_dir_all(target.root.join(".fjord"))
+        .context("cannot make .fjord for the server's logs")?;
+    let path = target.definition_path()?;
+    let reinstalled = path.exists();
+    let dir = path.parent().context("the definition has no folder")?;
+    fs::create_dir_all(dir)
+        .with_context(|| format!("cannot make the definitions folder {}", dir.display()))?;
+    let contents = match Manager::current()? {
+        Manager::Launchd => render_plist(&target),
+        Manager::Systemd => render_unit(&target),
+    };
+    fs::write(&path, contents)
+        .with_context(|| format!("cannot write the service definition to {}", path.display()))?;
+    match Manager::current()? {
+        Manager::Launchd => load_launchd(&target)?,
+        Manager::Systemd => load_systemd(&target)?,
+    }
+    if !globals.quiet {
+        println!(
+            "{} the background server: it starts at login, restarts if it \
+             crashes, and answers on http://{addr}/mcp.\n\
+             Definition: {}\n\
+             Logs:       {} and {}\n\
+             To change the address or move to a new fjord program, install again.",
+            if reinstalled { "Replaced" } else { "Installed" },
+            path.display(),
+            target.out_log().display(),
+            target.err_log().display(),
+        );
+    }
+    Ok(())
+}
+
+fn uninstall(root: &Path, globals: &Globals) -> Result<()> {
+    let target = Target {
+        // The address and timings of a gone service do not matter; only the
+        // name is read, and it depends on the root alone.
+        root: root.to_path_buf(),
+        exe: std::env::current_exe().unwrap_or_default(),
+        slug: slug_of(root),
+        addr: DEFAULT_ADDR,
+        lock_wait_ms: 0,
+        stop_secs: 0,
+    };
+    let path = target.definition_path()?;
+    if !path.exists() {
+        if !globals.quiet {
+            println!("This vault has no background server installed.");
+        }
+        return Ok(());
+    }
+    let stopped = match Manager::current()? {
+        Manager::Launchd => stop_launchd(&target),
+        Manager::Systemd => stop_systemd(&target),
+    };
+    // Whatever answered, the definition goes: the service is gone from
+    // here on, and a manager that could not be reached will not reload a
+    // definition that is not there.
+    fs::remove_file(&path).with_context(|| format!("cannot remove {}", path.display()))?;
+    stopped?;
+    if !globals.quiet {
+        println!(
+            "Removed the background server for this vault ({}).",
+            path.display()
+        );
+    }
+    Ok(())
+}
+
+fn status(root: &Path, globals: &Globals) -> Result<()> {
+    let target = Target {
+        root: root.to_path_buf(),
+        exe: std::env::current_exe().unwrap_or_default(),
+        slug: slug_of(root),
+        addr: DEFAULT_ADDR,
+        lock_wait_ms: 0,
+        stop_secs: 0,
+    };
+    let path = target.definition_path()?;
+    let installed = path.exists();
+    let manager = Manager::current()?;
+    let (loaded, state) = if !installed {
+        (false, None)
+    } else {
+        match manager {
+            Manager::Launchd => print_launchd(&target),
+            Manager::Systemd => {
+                let state = systemctl_out("is-active", &target).unwrap_or_default();
+                (state == "active", (!state.is_empty()).then_some(state))
+            }
+        }
+    };
+    if globals.json {
+        let report = serde_json::json!({
+            "manager": match manager { Manager::Launchd => "launchd", Manager::Systemd => "systemd" },
+            "installed": installed,
+            "running": loaded,
+            "state": state,
+            "definition": path.display().to_string(),
+        });
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        return Ok(());
+    }
+    if globals.quiet {
+        // Quiet prints only errors; there is none.
+        return Ok(());
+    }
+    if !installed {
+        println!("This vault has no background server installed. Run `fjord service install`.");
+    } else if loaded {
+        println!(
+            "The background server is installed and running ({}). Definition: {}",
+            state.as_deref().unwrap_or("running"),
+            path.display()
+        );
+    } else {
+        println!(
+            "The background server is installed but not running ({}). Load it again with \
+             `fjord service install`, or remove it with `fjord service uninstall`.",
+            state.as_deref().unwrap_or("not loaded")
+        );
+    }
+    Ok(())
+}
+
+/// A server put down at install time must be taken down before its
+/// definition is replaced, so the new one takes effect.
+fn load_launchd(target: &Target) -> Result<()> {
+    let domain = launchd_domain()?;
+    let name = format!("{domain}/{}", target.service_name());
+    // Not loaded yet: bootout fails, and that is fine.
+    let _ = tool("launchctl", &["bootout", &name]);
+    let path = target.definition_path()?;
+    tool_ok(
+        "launchctl",
+        &["bootstrap", &domain, &path.display().to_string()],
+    )
+    .context("launchd would not load the definition")?;
+    Ok(())
+}
+
+fn stop_launchd(target: &Target) -> Result<()> {
+    // A service that was never loaded cannot be booted out, and one whose
+    // definition is gone will not be loaded again: only a bootout error
+    // worth printing about is kept, and the definition goes either way.
+    let Ok(domain) = launchd_domain() else {
+        return Ok(());
+    };
+    let name = format!("{domain}/{}", target.service_name());
+    let _ = tool("launchctl", &["bootout", &name]);
+    Ok(())
+}
+
+/// Whether launchd has the service loaded, and its state in one word.
+fn print_launchd(target: &Target) -> (bool, Option<String>) {
+    let Ok(domain) = launchd_domain() else {
+        return (false, None);
+    };
+    let name = format!("{domain}/{}", target.service_name());
+    let Ok(out) = Command::new("launchctl").args(["print", &name]).output() else {
+        return (false, None);
+    };
+    if !out.status.success() {
+        return (false, None);
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let state = stdout
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("state = ").map(str::trim))
+        .map(str::to_owned);
+    (true, state)
+}
+
+/// `gui/<uid>`: launchd's per-login domain, where user agents start at login.
+fn launchd_domain() -> Result<String> {
+    let home = home()?;
+    let meta = fs::metadata(&home).context("cannot read this user's home folder")?;
+    Ok(format!("gui/{}", meta.uid()))
+}
+
+fn load_systemd(target: &Target) -> Result<()> {
+    let unit = target.unit_name();
+    let was_running = systemctl_out("is-active", target).is_some_and(|s| s == "active");
+    tool_ok("systemctl", &["--user", "daemon-reload"]).context("systemd would not reload")?;
+    tool_ok("systemctl", &["--user", "enable", "--now", &unit])
+        .context("systemd would not enable and start the server")?;
+    if was_running {
+        // `enable --now` leaves a running service alone: restart it so the
+        // replaced definition takes effect.
+        tool_ok("systemctl", &["--user", "restart", &unit])
+            .context("systemd would not restart the server")?;
+    }
+    Ok(())
+}
+
+fn stop_systemd(target: &Target) -> Result<()> {
+    let unit = target.unit_name();
+    // Not enabled, or already stopped: carry on and remove the definition.
+    let _ = tool("systemctl", &["--user", "disable", "--now", &unit]);
+    tool_ok("systemctl", &["--user", "daemon-reload"])?;
+    Ok(())
+}
+
+fn systemctl_out(verb: &str, target: &Target) -> Option<String> {
+    let out = Command::new("systemctl")
+        .args(["--user", verb, &target.unit_name()])
+        .output()
+        .ok()?;
+    // is-active and is-enabled answer with a single word on stdout and
+    // grumble on stderr when the unit is unknown; only the word matters.
+    let _ = out.status;
+    Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+}
+
+/// Run a program with its arguments given as an array, never through a
+/// shell, and say what came back on failure.
+fn tool_ok(prog: &str, args: &[&str]) -> Result<()> {
+    let out = tool(prog, args)?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let err = String::from_utf8_lossy(&out.stderr);
+    let reason = err
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("no reason given");
+    bail!("{prog} {} failed: {reason}", args.join(" "))
+}
+
+fn tool(prog: &str, args: &[&str]) -> Result<std::process::Output> {
+    Command::new(prog)
+        .args(args)
+        .output()
+        .with_context(|| format!("cannot run {prog}"))
+}
+
+/// A launchd user agent. `KeepAlive.SuccessfulExit=false` restarts the
+/// server when it crashes but not when it stops well; `ExitTimeOut` gives
+/// it the stop wait before killing it (`docs/CLI.md` §5).
+fn render_plist(target: &Target) -> String {
+    let item = |arg: &str| format!("\t\t<string>{}</string>", xml_escape(arg));
+    let out = target.out_log();
+    let err = target.err_log();
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+         <plist version=\"1.0\">\n\
+         <dict>\n\
+         \t<key>Label</key>\n\
+         \t<string>{}</string>\n\
+         \t<key>ProgramArguments</key>\n\
+         \t<array>\n\
+         {}\n\
+         \t</array>\n\
+         \t<key>RunAtLoad</key>\n\
+         \t<true/>\n\
+         \t<key>KeepAlive</key>\n\
+         \t<dict>\n\
+         \t\t<key>SuccessfulExit</key>\n\
+         \t\t<false/>\n\
+         \t</dict>\n\
+         \t<key>ExitTimeOut</key>\n\
+         \t<integer>{}</integer>\n\
+         \t<key>WorkingDirectory</key>\n\
+         \t<string>{}</string>\n\
+         \t<key>EnvironmentVariables</key>\n\
+         \t<dict>\n\
+         \t\t<key>FJORD_LOCK_WAIT_MS</key>\n\
+         \t\t<string>{}</string>\n\
+         \t</dict>\n\
+         \t<key>StandardOutPath</key>\n\
+         \t<string>{}</string>\n\
+         \t<key>StandardErrorPath</key>\n\
+         \t<string>{}</string>\n\
+         </dict>\n\
+         </plist>\n",
+        xml_escape(&target.service_name()),
+        target
+            .program_args()
+            .iter()
+            .map(|arg| item(arg))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        target.stop_secs,
+        xml_escape(&target.root.display().to_string()),
+        target.lock_wait_ms,
+        xml_escape(&out.display().to_string()),
+        xml_escape(&err.display().to_string()),
+    )
+}
+
+/// A systemd user unit. `Restart=on-failure` restarts the server when it
+/// crashes; `TimeoutStopSec` gives it the stop wait before killing it
+/// (`docs/CLI.md` §5).
+fn render_unit(target: &Target) -> String {
+    format!(
+        "[Unit]\n\
+         Description=Fjord MCP server for the vault at {}\n\
+         \n\
+         [Service]\n\
+         ExecStart={}\n\
+         WorkingDirectory={}\n\
+         Restart=on-failure\n\
+         RestartSec=5\n\
+         TimeoutStopSec={}\n\
+         Environment=FJORD_LOCK_WAIT_MS={}\n\
+         \n\
+         [Install]\n\
+         WantedBy=default.target\n",
+        one_line(&target.root.display().to_string()),
+        target
+            .program_args()
+            .iter()
+            .map(|arg| systemd_quote(arg))
+            .collect::<Vec<_>>()
+            .join(" "),
+        systemd_quote(&target.root.display().to_string()),
+        target.stop_secs,
+        target.lock_wait_ms,
+    )
+}
+
+/// `&`, `<` and `>` cannot stand alone in XML, and no path may end a tag.
+fn xml_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// systemd splits `ExecStart` like a shell command line: double quotes keep
+/// a token together, and `\` or `"` inside one must be escaped. Control
+/// characters cannot stand in a unit file at all.
+fn systemd_quote(token: &str) -> String {
+    let mut out = String::with_capacity(token.len() + 2);
+    out.push('"');
+    for c in token.chars() {
+        match c {
+            '"' | '\\' => {
+                out.push('\\');
+                out.push(c);
+            }
+            c if c.is_control() => out.push('?'),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// A unit file is one line per setting: a path must not pretend to be more.
+fn one_line(text: &str) -> String {
+    text.chars()
+        .map(|c| if c.is_control() { '?' } else { c })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+    use clap::Parser;
+
+    #[derive(Parser)]
+    struct Command {
+        #[command(subcommand)]
+        command: ServiceCommand,
+    }
+
+    fn target(addr: &str) -> Target {
+        Target {
+            root: "/home/me/My Vault".into(),
+            exe: "/usr/local/bin/fjord".into(),
+            slug: "00112233".into(),
+            addr: addr.parse().unwrap(),
+            lock_wait_ms: 10_000,
+            stop_secs: 71,
+        }
+    }
+
+    #[test]
+    fn install_takes_an_optional_loopback_address() {
+        let parse = |line: &[&str]| match Command::try_parse_from(line).unwrap().command {
+            ServiceCommand::Install(a) => a.http,
+            _ => panic!("not install"),
+        };
+        assert_eq!(parse(&["svc", "install"]), None);
+        assert_eq!(parse(&["svc", "install", "--http"]), Some(DEFAULT_ADDR));
+        assert_eq!(
+            parse(&["svc", "install", "--http", "[::1]:9000"]),
+            Some("[::1]:9000".parse().unwrap())
+        );
+    }
+
+    #[test]
+    fn the_slug_names_a_root_and_only_a_root() {
+        let same = (
+            slug_of(Path::new("/vault/a")),
+            slug_of(Path::new("/vault/a")),
+        );
+        assert_eq!(same.0, same.1);
+        assert_ne!(
+            slug_of(Path::new("/vault/a")),
+            slug_of(Path::new("/vault/b"))
+        );
+        assert_eq!(slug_of(Path::new("/vault/a")).len(), 8);
+        assert!(
+            slug_of(Path::new("/vault/a"))
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit())
+        );
+    }
+
+    #[test]
+    fn the_default_stop_wait_leaves_the_server_last_to_give_up() {
+        let t = Target::new("/v".into(), DEFAULT_ADDR).unwrap();
+        let server = stop_wait(Duration::from_millis(t.lock_wait_ms));
+        assert!(
+            Duration::from_secs(t.stop_secs) > server,
+            "{} s must outlast {server:?}",
+            t.stop_secs
+        );
+    }
+
+    #[test]
+    fn the_plist_keeps_the_server_at_login_and_gives_it_its_stop_wait() {
+        let plist = render_plist(&target("127.0.0.1:8742"));
+        // Real tabs, not the letters: plutil would call the rest garbage.
+        assert!(!plist.contains(r"\t"));
+        assert!(plist.contains("\t<key>RunAtLoad</key>"));
+        assert!(plist.contains("<key>RunAtLoad</key>"));
+        assert!(plist.contains("<key>SuccessfulExit</key>"));
+        assert!(plist.contains("<integer>71</integer>"));
+        assert!(plist.contains("<string>/usr/local/bin/fjord</string>"));
+        assert!(plist.contains("<string>--vault</string>"));
+        assert!(plist.contains("<string>127.0.0.1:8742</string>"));
+        assert!(plist.contains("dev.fjord.server-00112233"));
+        // A path with a space stands; one with markup cannot fake a tag.
+        assert!(plist.contains("<string>/home/me/My Vault</string>"));
+        assert!(
+            !render_plist(&{
+                let mut t = target("127.0.0.1:8742");
+                t.root = "/v</string><key>x</key>".into();
+                t
+            })
+            .contains("<key>x</key>")
+        );
+    }
+
+    #[test]
+    fn the_unit_quotes_paths_and_restarts_only_on_failure() {
+        let unit = render_unit(&target("127.0.0.1:8742"));
+        assert!(unit.contains("Restart=on-failure"));
+        assert!(unit.contains("TimeoutStopSec=71"));
+        assert!(unit.contains("WantedBy=default.target"));
+        assert!(unit.contains("ExecStart=\"/usr/local/bin/fjord\" \"--vault\" \"/home/me/My Vault\" \"serve\" \"--http\" \"127.0.0.1:8742\""));
+        // A wild path stays one line and one ExecStart.
+        let wild = render_unit(&{
+            let mut t = target("127.0.0.1:8742");
+            t.root = "a\nb\\c\"d".into();
+            t
+        });
+        assert_eq!(
+            wild.lines().filter(|l| l.starts_with("ExecStart=")).count(),
+            1
+        );
+        assert!(wild.lines().all(|l| !l.starts_with('"')));
+        assert!(wild.contains(r#""a?b\\c\"d""#));
+    }
+
+    #[test]
+    fn the_service_names_the_server_after_its_vault() {
+        let t = target("127.0.0.1:8742");
+        assert_eq!(t.service_name(), "dev.fjord.server-00112233");
+        assert_eq!(t.unit_name(), "fjord-00112233.service");
+    }
+}
