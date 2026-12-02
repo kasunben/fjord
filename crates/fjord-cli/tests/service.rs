@@ -116,6 +116,17 @@ fn a_vault_that_is_gone_can_still_be_asked_about() {
 }
 
 #[test]
+fn install_waits_for_a_token_a_person_has_seen() {
+    let sb = sandbox();
+    // No token yet, and no terminal in a service to show a new one on.
+    let out = sb.fjord(&["service", "install"]);
+    assert_eq!(out.status.code(), Some(6), "{}", stderr(&out));
+    assert!(stderr(&out).contains("serve --http"), "{}", stderr(&out));
+    // Refused before anything was written.
+    assert_eq!(fs::read_dir(&sb.home).unwrap().count(), 0);
+}
+
+#[test]
 fn install_stays_on_loopback_and_on_a_fixed_port() {
     let sb = sandbox();
     sb.token();

@@ -48,6 +48,7 @@ This is the **single source of truth** for the `fjord` command line. [`SPEC.md`]
 | 3 | Conflict (the page changed since it was read, several files have the id asked for, or a merge needs attention) |
 | 4 | Vault busy: locked by another Fjord process, or Git's index locked by another program |
 | 5 | Not found (also returned when access is not allowed) |
+| 6 | Needs setup: something only a person can do is missing, such as a vault's first token, which is shown only in a terminal |
 
 ---
 
@@ -307,13 +308,13 @@ To use it from an MCP client such as Claude Code, register the command `fjord --
 
 **Over HTTP**
 * Clients connect to `http://<addr>/mcp` and send `Authorization: Bearer <token>`; a token in the address does not count. The server prints `Listening on <url>` to standard error.
-* The first start makes the vault's token and shows it once, only when standard error is a terminal; otherwise it exits 1 and says to run it in one. `.fjord/tokens.json` holds only the token's SHA-256. The token gives the `owner` preset, which is full access. Delete the file to revoke it, at once even while the server runs, then start the server in a terminal to make a new one.
+* The first start makes the vault's token and shows it once, only when standard error is a terminal; otherwise it exits 6 and says to run it in one. `.fjord/tokens.json` holds only the token's SHA-256. The token gives the `owner` preset, which is full access. Delete the file to revoke it, at once even while the server runs, then start the server in a terminal to make a new one.
 * On a loopback address, a client must call the server `127.0.0.1`, `localhost`, `[::1]`, the address given or a name added with `--allow-host`; any other `Host` gets 403. A request with an `Origin` header gets 403, so web pages cannot call the server.
 * `--allow-host` opens nothing to other machines; it only widens the names accepted, and the token and the `Origin` check still apply. Add only names you control or that resolve only on this machine. For a client in a container on Docker Desktop for macOS, which forwards `host.docker.internal` to the loopback address, run `fjord serve --http --allow-host host.docker.internal` and point the client at `http://host.docker.internal:8742/mcp`. Linux has not been tried: there that name usually leads to Docker's bridge address, where a loopback server does not listen.
 * There are no sessions: no `Mcp-Session-Id`, and `GET` and `DELETE` get 405. A missing or wrong token gets 401, and any path but `/mcp` 404. A request may be as large as a capture of `raw.max_file_mb` in base64 (the setting is read at start).
 * `--expose` permits an address other machines can reach and drops the `Host` check. The connection is not encrypted, and the server warns of it: put a TLS reverse proxy, Tailscale or WireGuard in front. OAuth for remote apps comes in M5.
 * Ctrl-C and `SIGTERM` stop the server: it takes no new connections, says that it is stopping (not with `-q`) and answers the requests in progress before it exits. With none in progress it exits at once. Otherwise it allows as long as a write can take: four times `FJORD_LOCK_WAIT_MS` plus 30 s (70 s by default). A request still running then gets no reply, though a write in progress is still finished. A second Ctrl-C does not hurry it.
-* Exits 2 for bad flags, or a non-loopback address without `--expose`; 1 when the address is in use, the token file cannot be used, or there is no terminal to show a new token on.
+* Exits 2 for bad flags, or a non-loopback address without `--expose`; 6 when there is no token yet and no terminal to show a new one on; 1 when the address is in use or the token file cannot be used.
 
 With the server running, register it in Claude Code with:
 
@@ -337,7 +338,8 @@ Run Fjord in the background using launchd (macOS) or systemd user services (Linu
 * `uninstall` stops the server and then removes the definition; logs stay. It is no error when there is none. If launchd or systemd will not stop the server, `uninstall` exits 1 and keeps the definition, so a server that still runs is never left without one: fix the cause and run it again. Installing over a running service waits for launchd to let go of the old server before it loads the new one. If the manager will not load a new definition, `install` exits 1 and puts the folder back as it was: the new definition is removed, or the earlier one restored, so nothing that never ran is left to be tried at every login.
 * `uninstall` and `status` need no vault to open: when `--vault` names a folder that was moved or deleted, they still find its service by that path, spelled as `install` saw it (symlinks in the parent folders resolved). `install` does need the vault.
 * `status` says whether the service is installed and running (`--json`: `manager`, `installed`, `running`, `state`, `definition`). Under launchd `running` is true only while the service's state is `running`: one that is loaded but waiting to restart after a crash is installed, not running, and `state` says what it is.
-* Exits 2 for a bad `--http` address or port `0`; 1 when launchd or systemd refuses, or the vault has no token yet.
+* Revoking the token (see `fjord serve`) while the service runs leaves it with no token at its next start, and a service has no terminal to show a new one on, so the server exits 6. systemd does not restart on 6 (`RestartPreventExitStatus=6`): `systemctl --user status` shows it failed until you make a new token in a terminal and run `fjord service install` again, which starts it. launchd cannot tell exit codes apart: it tries again every ten seconds, adding a line to `service.err.log` each time, and the server starts by itself once the new token exists.
+* Exits 2 for a bad `--http` address or port `0`; 6 when the vault has no token yet; 1 when launchd or systemd refuses.
 
 ---
 

@@ -287,11 +287,12 @@ fn install(root: PathBuf, args: InstallArgs, globals: &Globals) -> Result<()> {
     // A server with no token refuses to start without a terminal to show
     // the first one in; say so now rather than crash-loop.
     if !Tokens::of(&root).exist()? {
-        bail!(
+        return Err(crate::NeedsSetup(format!(
             "this vault has no owner token yet, and a new one is shown only in a terminal. \
              Run `fjord --vault '{}' serve --http` in a terminal once, then install again.",
             root.display()
-        );
+        ))
+        .into());
     }
     let target = Target::new(root, addr)?;
     fs::create_dir_all(target.root.join(".fjord"))
@@ -615,7 +616,10 @@ fn tool(prog: &str, args: &[&str]) -> Result<std::process::Output> {
 
 /// A launchd user agent. `KeepAlive.SuccessfulExit=false` restarts the
 /// server when it crashes but not when it stops well; `ExitTimeOut` gives
-/// it the stop wait before killing it (`docs/CLI.md` §5).
+/// it the stop wait before killing it (`docs/CLI.md` §5). launchd cannot
+/// tell one failing exit from another, so a server that exits wanting a
+/// person (see [`crate::EXIT_SETUP`]) is tried again every few seconds, and
+/// starts by itself once the person has set it up.
 fn render_plist(target: &Target) -> String {
     let item = |arg: &str| format!("\t\t<string>{}</string>", xml_escape(arg));
     let out = target.out_log();
@@ -669,8 +673,10 @@ fn render_plist(target: &Target) -> String {
 }
 
 /// A systemd user unit. `Restart=on-failure` restarts the server when it
-/// crashes; `TimeoutStopSec` gives it the stop wait before killing it
-/// (`docs/CLI.md` §5).
+/// crashes, but not when it exits to say a person must set something up
+/// first (a revoked token, with no terminal to show a new one on):
+/// restarting every few seconds would only fill the log. `TimeoutStopSec`
+/// gives it the stop wait before killing it (`docs/CLI.md` §5).
 fn render_unit(target: &Target) -> String {
     format!(
         "[Unit]\n\
@@ -680,6 +686,7 @@ fn render_unit(target: &Target) -> String {
          ExecStart={}\n\
          WorkingDirectory={}\n\
          Restart=on-failure\n\
+         RestartPreventExitStatus={}\n\
          RestartSec=5\n\
          TimeoutStopSec={}\n\
          Environment=FJORD_LOCK_WAIT_MS={}\n\
@@ -694,6 +701,7 @@ fn render_unit(target: &Target) -> String {
             .collect::<Vec<_>>()
             .join(" "),
         systemd_path(&target.root.display().to_string()),
+        crate::EXIT_SETUP,
         target.stop_secs,
         target.lock_wait_ms,
     )
@@ -853,6 +861,8 @@ mod tests {
     fn the_unit_quotes_paths_and_restarts_only_on_failure() {
         let unit = render_unit(&target("127.0.0.1:8742"));
         assert!(unit.contains("Restart=on-failure"));
+        // Not for a server that wants a person: no restart can give it a token.
+        assert!(unit.contains("RestartPreventExitStatus=6\n"));
         assert!(unit.contains("TimeoutStopSec=71"));
         assert!(unit.contains("WantedBy=default.target"));
         assert!(unit.contains("ExecStart=\"/usr/local/bin/fjord\" \"--vault\" \"/home/me/My Vault\" \"serve\" \"--http\" \"127.0.0.1:8742\""));

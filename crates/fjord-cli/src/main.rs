@@ -31,6 +31,11 @@ pub const EXIT_LOCKED: u8 = 4;
 /// Exit code when something asked for does not exist.
 pub const EXIT_NOT_FOUND: u8 = 5;
 
+/// Exit code when something only a person can do first is missing, such as a
+/// vault's first token, which is shown only in a terminal. A service manager
+/// is told not to restart a server that exits with it: a restart cannot help.
+pub const EXIT_SETUP: u8 = 6;
+
 /// Local-first, Git-versioned, privacy-gated personal knowledge.
 #[derive(Debug, Parser)]
 #[command(name = "fjord", version, about)]
@@ -124,6 +129,18 @@ impl std::fmt::Display for NotFound {
 
 impl std::error::Error for NotFound {}
 
+/// Something only a person can set up first; exits with [`EXIT_SETUP`].
+#[derive(Debug)]
+pub struct NeedsSetup(pub String);
+
+impl std::fmt::Display for NeedsSetup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NeedsSetup {}
+
 /// Whether someone else was writing for as long as we were willing to wait.
 fn is_busy(err: &anyhow::Error) -> bool {
     // anyhow finds an error under added context; walking the causes also
@@ -190,6 +207,8 @@ fn main() -> ExitCode {
                 ExitCode::from(EXIT_USAGE)
             } else if err.downcast_ref::<NotFound>().is_some() {
                 ExitCode::from(EXIT_NOT_FOUND)
+            } else if err.downcast_ref::<NeedsSetup>().is_some() {
+                ExitCode::from(EXIT_SETUP)
             } else if is_busy(&err) {
                 ExitCode::from(EXIT_LOCKED)
             } else {
