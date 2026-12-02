@@ -27,88 +27,28 @@ To avoid wasted runner minutes and noisy status checks during active development
 
 ## 2. CI Pipeline Jobs
 
-When triggered on `main` or an eligible `develop -> main` PR, the pipeline executes the same checks enforced locally by `/fj-verify` and `/fj-security-check`:
+When triggered on `main` or an eligible `develop -> main` PR, a `gate` job applies the matrix above and every other job needs it, so a draft or skipped PR runs nothing. The jobs run the checks enforced locally by `/fj-verify` and `/fj-security-check`, plus the ones a release depends on:
 
-1. **Formatting (`fmt`):**
-   ```bash
-   cargo fmt --all -- --check
-   ```
-2. **Linting (`clippy`):**
-   ```bash
-   cargo clippy --workspace --all-targets -- -D warnings
-   ```
-3. **WASM Purity Gate (`wasm32`):**
-   ```bash
-   cargo check --target wasm32-unknown-unknown -p fjord-core
-   cargo test --target wasm32-unknown-unknown -p fjord-core
-   ```
-4. **Workspace Test Suite (`test`):**
-   ```bash
-   cargo test --workspace
-   ```
-   *(Includes zero-plaintext encrypted remote tests, preset/scope enforcement and redaction tests, and incremental SQLite indexing tests.)*
-5. **Mirrored Agent Skills Parity (`skills-sync`):**
-   ```bash
-   ./scripts/check-skills-sync.sh
-   ```
+| Job | Checks |
+| :--- | :--- |
+| `lint` | `cargo fmt --all -- --check`; `cargo clippy --workspace --all-targets --locked -- -D warnings`; `./scripts/check-skills-sync.sh`; `shellcheck` on `scripts/` and `.githooks/` |
+| `test` | `cargo test --workspace --locked` on `ubuntu-24.04` and `macos-15` (systemd and launchd paths differ) |
+| `wasm` | `cargo check` and `cargo test` for `fjord-core` on `wasm32-unknown-unknown` (WASM purity gate); the test runner's version is read from `Cargo.lock` |
+| `msrv` | `cargo check --workspace --all-targets` on the `rust-version` declared in `Cargo.toml` |
+| `musl` | Static `fjord` builds for `x86_64`/`aarch64-unknown-linux-musl` on the same runners as the release, checked to be static and to run |
+| `package` | `cargo publish --workspace --dry-run` and `cargo doc --workspace --no-deps` with `-D warnings`, so the crates stay publishable |
+| `deny` | `cargo deny check`: advisories, licences, sources and bans per [`deny.toml`](../deny.toml) |
 
 ---
 
-## 3. GitHub Actions Workflow Reference (`.github/workflows/ci.yml`)
+## 3. Workflows
 
-All workflow files in `.github/workflows/` must implement the trigger matrix above using event filters and job-level `if` guards:
-
-```yaml
-name: CI
-
-on:
-  push:
-    branches:
-      - main
-  pull_request:
-    branches:
-      - main
-    types:
-      - opened
-      - reopened
-      - synchronize
-      - ready_for_review
-      - unlabeled
-
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
-
-jobs:
-  verify:
-    if: >-
-      (github.event_name == 'push' &&
-       github.ref == 'refs/heads/main' &&
-       !contains(github.event.head_commit.message, '[skip ci]') &&
-       !contains(github.event.head_commit.message, '[ci skip]')) ||
-      (github.event_name == 'pull_request' &&
-       github.base_ref == 'main' &&
-       github.head_ref == 'develop' &&
-       github.event.pull_request.draft == false &&
-       !contains(github.event.pull_request.labels.*.name, 'skip-ci') &&
-       !contains(github.event.pull_request.title, '[skip ci]'))
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-          targets: wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt --all -- --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo check --target wasm32-unknown-unknown -p fjord-core
-      - run: cargo install wasm-bindgen-cli --version 0.2.129 --locked
-      - run: cargo test --target wasm32-unknown-unknown -p fjord-core
-      - run: cargo test --workspace
-      - run: ./scripts/check-skills-sync.sh
-```
+| Workflow | Trigger | Notes |
+| :--- | :--- | :--- |
+| [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) | The matrix in §1 | Written by hand. `scripts/release.sh tag` requires it to have passed on the exact `main` commit being tagged. |
+| [`.github/workflows/fjord-cli-release.yml`](../.github/workflows/fjord-cli-release.yml) | Push of a `fjord-cli-vX.Y.Z` tag only | **Generated** by `dist generate` from [`dist-workspace.toml`](../dist-workspace.toml); never edit by hand. Builds the binaries, creates the GitHub release and updates the Homebrew tap. See [`RELEASING.md`](../RELEASING.md). |
 
 ### Key Workflow Notes
 * **Draft & Label Transitions:** Listening to `ready_for_review` and `unlabeled` ensures CI starts automatically as soon as a `develop -> main` PR is marked ready or has `skip-ci` removed.
 * **Strict Head Branch Check (`github.head_ref == 'develop'`):** Guarantees that stray PRs opened directly from a `feat/*` branch into `main` will not bypass `develop` or trigger release CI.
+* **No scheduled runs:** a new advisory in a dependency is found at the next promotion, not between them. Add a `schedule` trigger to the `deny` job if that gap matters more than the quiet.

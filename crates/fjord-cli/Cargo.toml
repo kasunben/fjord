@@ -6,11 +6,19 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-publish.workspace = true
+homepage.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories = ["command-line-utilities"]
 
 [[bin]]
 name = "fjord"
 path = "src/main.rs"
+
+# The Homebrew formula is named after the command, not the package:
+# `brew install kasunben/tap/fjord`.
+[package.metadata.dist]
+formula = "fjord"
 
 [lints]
 workspace = true

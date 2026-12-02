@@ -94,7 +94,8 @@ Every working branch cut from `develop` MUST follow `<type>/<short-kebab-slug>` 
 
 * Open a PR from `develop` into `main` summarizing the included changes, bumped versions, and release notes.
 * Ensure the PR is marked **Ready for review** and does **not** carry the `skip-ci` label so full CI executes and passes.
-* Merge into `main` using a **merge commit** (the only place merge commits are used) and tag the release commit (e.g., `v0.1.0`).
+* Merge into `main` using a **merge commit** (the only place merge commits are used).
+* To release, tag the merge commit with `scripts/release.sh tag X.Y.Z` (tag `fjord-cli-vX.Y.Z`), never by hand: it first checks that CI passed on that commit. See [`RELEASING.md`](RELEASING.md).
 * Sync `develop` afterward so `develop` stays aligned with `main` without rewriting history.
 
 ## Commit Conventions (Conventional Commits v1.0.0)
@@ -175,7 +176,8 @@ cargo test --target wasm32-unknown-unknown -p fjord-core
 * **When CI Runs:** CI triggers **only** on commits to `main` and on **non-draft** PRs from `develop` $\rightarrow$ `main` that do not carry `skip-ci` or `[skip ci]`.
 * **When CI Skips:** Commits to `develop`, feature branches, PRs targeting `develop`, **Draft PRs**, and any PR labeled `skip-ci` (even if marked ready for review) never trigger CI jobs.
 * **Release Gate:** Remove `skip-ci` before merging a `develop` $\rightarrow$ `main` promotion PR so full CI validates the release.
-* See [`docs/ci.md`](docs/ci.md) for the complete trigger matrix, job stages, and `.github/workflows/ci.yml` reference.
+* See [`docs/ci.md`](docs/ci.md) for the complete trigger matrix, job stages, and `.github/workflows/ci.yml` reference, and [`RELEASING.md`](RELEASING.md) for cutting a release.
+* **Changelog:** user-visible changes add a line under `## [Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md).
 
 ### PR Hygiene
 

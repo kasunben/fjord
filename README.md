@@ -127,9 +127,15 @@ Diagram sources live in [`docs/diagrams/`](docs/diagrams/).
 │   ├── development-workflow.md  # Trunk model, branching, and inner-loop checks
 │   └── ci.md               # Streamlined CI triggers and release gates
 ├── scripts/
-│   └── check-skills-sync.sh     # Enforces parity between .agents/ and .claude/ skills
+│   ├── check-skills-sync.sh     # Enforces parity between .agents/ and .claude/ skills
+│   └── release.sh               # Cuts, tags and verifies a CLI release
 ├── .agents/skills/         # Canonical agent workflow skills
 ├── .claude/skills/         # Mirrored agent workflow skills
+├── .github/workflows/      # ci.yml (release gate) and the generated fjord-cli-release.yml
+├── dist-workspace.toml     # Release build config for dist (generates the release workflow)
+├── deny.toml               # Dependency policy checked by cargo deny in CI
+├── CHANGELOG.md            # Release notes, written under [Unreleased] as changes land
+├── RELEASING.md            # How a release is cut, built and published
 ├── AGENTS.md               # Agent execution rules and security invariants
 ├── CLAUDE.md               # Claude Code repository entry instructions
 ├── CONTRIBUTING.md         # Branch naming, Conventional Commits v1.0.0, and PR rules
@@ -171,6 +177,7 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md) for commit/branch conventions and [`doc
 - **Diagrams:** [`docs/diagrams/`](docs/diagrams/)
 - **Development Workflow:** [`docs/development-workflow.md`](docs/development-workflow.md)
 - **CI & Release Policy:** [`docs/ci.md`](docs/ci.md)
+- **Releasing:** [`RELEASING.md`](RELEASING.md)
 - **Contribution Guide:** [`CONTRIBUTING.md`](CONTRIBUTING.md)
 - **Agent Rules:** [`AGENTS.md`](AGENTS.md)
 

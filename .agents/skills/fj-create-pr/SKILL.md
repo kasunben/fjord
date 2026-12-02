@@ -28,5 +28,6 @@ Run this skill only when explicitly requested by the developer after `/fj-verify
 4. **Release Promotion PR (`develop` $\rightarrow$ `main`, Only When Explicitly Requested):**
    * Open against `main` from `develop` (`gh pr create --base main --head develop`).
    * Per `docs/ci.md`, full CI runs only when the `develop -> main` PR is marked **Ready for review** and does **not** carry the `skip-ci` label or `[skip ci]`. Never merge a release PR while `skip-ci` is present.
+   * After the merge, the release is tagged with `scripts/release.sh tag X.Y.Z` by a human (see `RELEASING.md`); never create release tags by hand.
 
 5. **Output:** Return the PR URL and wait for explicit human instruction before marking a draft PR ready for review or merging.
