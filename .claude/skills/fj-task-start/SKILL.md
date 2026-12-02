@@ -32,3 +32,4 @@ Execute this skill whenever starting a new task or workstream leg:
 
 5. **Output Concise Plan:**
    * Present a 3–5 bullet implementation plan (including planned Conventional Commits `<type>(<scope>): <description>` checkpoints) and begin implementation immediately.
+   * Every checkpoint commit also carries a short body saying *why* and what verification ran, and, when agent-assisted, ends with exactly one `Co-Authored-By: <Harness> + <Model> <noreply@<harness-home-domain>>` trailer (`CONTRIBUTING.md` §Body & Co-Authorship).
