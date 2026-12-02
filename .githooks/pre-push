@@ -1,0 +1,19 @@
+#!/bin/sh
+# The cheap, objective gates only: a slow hook trains people to push
+# with --no-verify. The full tiers stay with /fj-verify (and CI on
+# promotion PRs). Note these inspect the working tree: keep it clean
+# or stashed before pushing.
+
+set -u
+cd "$(git rev-parse --show-toplevel)" || exit 1
+
+if ! cargo fmt --all -- --check >/dev/null 2>&1; then
+    echo 'pre-push: formatting is off; run `cargo fmt --all` and amend.' >&2
+    exit 1
+fi
+if ! ./scripts/check-skills-sync.sh >/dev/null 2>&1; then
+    echo 'pre-push: .agents/skills and .claude/skills differ; mirror them first.' >&2
+    exit 1
+fi
+echo 'pre-push: fmt and skills-sync pass; the full /fj-verify (clippy, tests, wasm32) still belongs before merging to develop.' >&2
+exit 0

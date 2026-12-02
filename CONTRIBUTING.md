@@ -43,11 +43,14 @@ cargo check --workspace
 cargo check --target wasm32-unknown-unknown -p fjord-core
 ```
 
-Configure Git hooks (recommended) to run formatting, lints, `wasm32` checks, and mirrored skill parity checks before pushing:
+Enable the repository hooks (required) — the only enforcement point, since CI never runs on `develop` or draft PRs:
 
 ```bash
 git config core.hooksPath .githooks
 ```
+
+* `commit-msg` refuses objectively broken commits: a header outside Conventional Commits v1.0.0 (unknown type, over 72 chars, uppercase start, trailing period), a `!` without a matching `BREAKING CHANGE:` footer, or a malformed `Co-Authored-By:` trailer. Softer norms—missing body, missing trailer—print as notes, and human-only commits need no trailer at all.
+* `pre-push` hard-fails on `cargo fmt --all -- --check` or `.agents/`-vs-`.claude/` skill drift, and reminds you the full `/fj-verify` (clippy, tests, wasm32) still belongs before merging to `develop`.
 
 ## Branching, Naming & Release Promotions
 
