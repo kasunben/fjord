@@ -44,4 +44,4 @@ Milestones, task IDs and status for building Fjord as specified in [`SPEC.md`](.
 | 1.5 | Localhost HTTP endpoint with static owner token | ✅ |
 | 1.6 | End-to-end test with an MCP client and Open WebUI | ✅ |
 | 1.7 | CLI `search`, `read` and `index rebuild` | ✅ |
-| 1.8 | `fjord service install\|uninstall\|status` (launchd, systemd) | |
+| 1.8 | `fjord service install\|uninstall\|status` (launchd, systemd) | ✅ |

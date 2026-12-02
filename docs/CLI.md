@@ -329,7 +329,13 @@ fjord service status
 ```
 Run Fjord in the background using launchd (macOS) or systemd user services (Linux): the server, and from later milestones scheduled sync, digest and backups. Spec: §1.4.
 
-* The service definition gives the server at least its stop wait (see `fjord serve`) before killing it, through launchd's `ExitTimeOut` or systemd's `TimeoutStopSec`, so a write is not cut off half-way.
+* The service runs `fjord --vault <root> serve --http <addr>` (`127.0.0.1:8742` unless `--http` gives another), starts at login, and restarts when the server crashes — but not when it stops well. It always stays on loopback: `install` has no `--expose`, and a non-loopback address or port `0` is a usage error.
+* One vault has one service: the definition is named after the vault's location (`dev.fjord.server-<8 hex>.plist` in `~/Library/LaunchAgents`, `fjord-<8 hex>.service` in `~/.config/systemd/user`), so several vaults can each have one. `uninstall` and `status` find a vault's service the same way.
+* `install` needs the vault's token to exist already, because a new token is shown only in a terminal: run `fjord serve --http` there once first. Installing again replaces the definition, so it picks up a new address or a new `fjord` program.
+* The definition gives the server at least its stop wait (see `fjord serve`) before killing it, through launchd's `ExitTimeOut` or systemd's `TimeoutStopSec`, so a write is not cut off half-way. `FJORD_LOCK_WAIT_MS` at install is stored in the service's environment, so the server's wait and the timeout agree.
+* The server's own messages go to `<vault>/.fjord/service.out.log` and `.err.log` (gitignored). They hold only the server's plain lines — never note bodies or tokens.
+* `uninstall` stops the server and removes the definition; logs stay. It is no error when there is none. `status` says whether the service is installed and running (`--json`: `manager`, `installed`, `running`, `state`, `definition`).
+* Exits 2 for a bad `--http` address or port `0`; 1 when launchd or systemd refuses, or the vault has no token yet.
 
 ---
 
