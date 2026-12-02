@@ -8,7 +8,6 @@
 use std::{
     fs,
     net::SocketAddr,
-    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::Command,
     thread,
@@ -544,10 +543,18 @@ fn launchd_report(print: &str) -> (bool, Option<String>) {
 }
 
 /// `gui/<uid>`: launchd's per-login domain, where user agents start at login.
+#[cfg(unix)]
 fn launchd_domain() -> Result<String> {
+    use std::os::unix::fs::MetadataExt as _;
+
     let home = home()?;
     let meta = fs::metadata(&home).context("cannot read this user's home folder")?;
     Ok(format!("gui/{}", meta.uid()))
+}
+
+#[cfg(not(unix))]
+fn launchd_domain() -> Result<String> {
+    bail!("launchd runs on macOS only")
 }
 
 fn load_systemd(target: &Target) -> Result<()> {
@@ -928,6 +935,7 @@ mod tests {
         assert_eq!(launchd_report("\tjob state = running\n"), (false, None));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_gone_vault_is_spelled_as_it_was_when_installed() {
         let tmp = tempfile::tempdir().unwrap();
