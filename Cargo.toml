@@ -17,13 +17,17 @@ edition = "2024"
 rust-version = "1.89"
 license = "MPL-2.0"
 repository = "https://github.com/kasunben/fjord"
-publish = false
+homepage = "https://github.com/kasunben/fjord"
+readme = "README.md"
+keywords = ["notes", "mcp", "git", "knowledge-base", "vault"]
 
 [workspace.dependencies]
-fjord-core = { path = "crates/fjord-core" }
-fjord-git = { path = "crates/fjord-git" }
-fjord-index = { path = "crates/fjord-index" }
-fjord-mcp = { path = "crates/fjord-mcp" }
+# Internal crates carry a version as well as a path: `cargo publish` needs
+# both. `scripts/release.sh` bumps these with `workspace.package.version`.
+fjord-core = { path = "crates/fjord-core", version = "0.0.0" }
+fjord-git = { path = "crates/fjord-git", version = "0.0.0" }
+fjord-index = { path = "crates/fjord-index", version = "0.0.0" }
+fjord-mcp = { path = "crates/fjord-mcp", version = "0.0.0" }
 serde = { version = "1.0.229", default-features = false, features = ["derive", "alloc"] }
 serde_json = { version = "1.0.154", default-features = false, features = ["alloc"] }
 
@@ -33,3 +37,10 @@ missing_docs = "warn"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+
+# The profile `dist` builds release artifacts with.
+[profile.dist]
+inherits = "release"
+lto = "thin"
+codegen-units = 1
+strip = true

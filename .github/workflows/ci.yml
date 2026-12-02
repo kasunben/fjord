@@ -1,0 +1,170 @@
+# Continuous integration for Fjord. docs/ci.md is the specification: CI runs
+# only for release-bound changes, i.e. pushes to `main` and non-draft
+# `develop -> main` promotion PRs without `skip-ci`. Everything else is
+# gated locally by /fj-verify and the pre-push hook.
+#
+# The `gate` job carries that rule; every other job needs it, so on a draft
+# or a skipped PR the whole workflow is skipped together.
+#
+# `scripts/release.sh tag` waits for this workflow to pass on the exact
+# merge commit on `main` before it tags a release.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    # `ready_for_review` starts CI when a draft is marked ready; `unlabeled`
+    # starts it when `skip-ci` is removed.
+    types: [opened, reopened, synchronize, ready_for_review, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_NET_RETRY: 2
+  RUST_BACKTRACE: 1
+
+jobs:
+  gate:
+    name: release gate
+    runs-on: ubuntu-24.04
+    if: >-
+      (github.event_name == 'push' &&
+       github.ref == 'refs/heads/main' &&
+       !contains(github.event.head_commit.message, '[skip ci]') &&
+       !contains(github.event.head_commit.message, '[ci skip]')) ||
+      (github.event_name == 'pull_request' &&
+       github.base_ref == 'main' &&
+       github.head_ref == 'develop' &&
+       github.event.pull_request.draft == false &&
+       !contains(github.event.pull_request.labels.*.name, 'skip-ci') &&
+       !contains(github.event.pull_request.title, '[skip ci]'))
+    steps:
+      - run: echo "Release-bound change; running full CI."
+
+  lint:
+    name: fmt, clippy, skills-sync, shellcheck
+    needs: gate
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal -c rustfmt,clippy && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: ./scripts/check-skills-sync.sh
+      # Release scripts run only on release day, so a syntax error would go
+      # unnoticed until then. shellcheck ships on the Ubuntu images.
+      - run: shellcheck --severity=warning scripts/*.sh .githooks/*
+
+  test:
+    name: test (${{ matrix.os }})
+    needs: gate
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # The two platforms the MVP supports (SPEC.md): launchd and systemd
+        # code paths differ, so both run the suite.
+        os: [ubuntu-24.04, macos-15]
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --locked
+
+  wasm:
+    name: fjord-core on wasm32
+    needs: gate
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal -t wasm32-unknown-unknown && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check --target wasm32-unknown-unknown -p fjord-core --locked
+      # The test runner must match the wasm-bindgen version in Cargo.lock
+      # (.cargo/config.toml), so the version is read from there.
+      - name: Install wasm-bindgen-test-runner
+        run: |
+          version="$(awk '/^name = "wasm-bindgen"$/ {getline; gsub(/"/, "", $3); print $3; exit}' Cargo.lock)"
+          echo "wasm-bindgen $version"
+          cargo install wasm-bindgen-cli --version "$version" --locked
+      - run: cargo test --target wasm32-unknown-unknown -p fjord-core --locked
+
+  msrv:
+    name: minimum supported Rust version
+    needs: gate
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      # Read from Cargo.toml so the declaration and its check cannot drift.
+      - name: Install the declared MSRV
+        run: |
+          version="$(grep -m1 '^rust-version' Cargo.toml | sed 's/.*"\(.*\)".*/\1/')"
+          echo "Declared MSRV: $version"
+          rustup toolchain install "$version" --profile minimal
+          rustup default "$version"
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check --workspace --all-targets --locked
+
+  musl:
+    name: static build (${{ matrix.target }})
+    needs: gate
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # The same targets and runners as dist-workspace.toml, so a release
+        # never discovers a musl problem first.
+        include:
+          - target: x86_64-unknown-linux-musl
+            runner: ubuntu-24.04
+          - target: aarch64-unknown-linux-musl
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+      - run: rustup toolchain install stable --profile minimal -t ${{ matrix.target }} && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - run: cargo build --release --locked -p fjord-cli --target ${{ matrix.target }}
+      - name: The binary is static and runs
+        run: |
+          bin="target/${{ matrix.target }}/release/fjord"
+          file "$bin"
+          file "$bin" | grep -Eq 'statically linked|static-pie linked'
+          "$bin" --version
+
+  package:
+    name: crates.io package and docs
+    needs: gate
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      # Packages every publishable crate and builds each from its .crate
+      # against the others, as `cargo publish` would. Uploads nothing.
+      - run: cargo publish --workspace --dry-run --locked
+      - run: cargo doc --workspace --no-deps --locked
+        env:
+          RUSTDOCFLAGS: -D warnings
+
+  deny:
+    name: cargo deny
+    needs: gate
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      # Installed rather than run through a third-party action: one fewer
+      # thing holding a workflow token.
+      - run: cargo install cargo-deny --locked --version "^0.20"
+      - run: cargo deny check

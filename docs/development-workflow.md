@@ -15,7 +15,7 @@ Fjord uses a strict two-branch trunk model so active development never destabili
 
 | Branch | Role & Protection Rules |
 | :--- | :--- |
-| `main` | **Protected stable release branch.** Direct pushes and feature PRs against `main` are forbidden. Updated exclusively via `develop` $\rightarrow$ `main` promotion PRs using a **merge commit** and tagged for release (`vX.Y.Z`). |
+| `main` | **Protected stable release branch.** Direct pushes and feature PRs against `main` are forbidden. Updated exclusively via `develop` $\rightarrow$ `main` promotion PRs using a **merge commit** and tagged for release (`fjord-cli-vX.Y.Z`, by `scripts/release.sh tag`; see [`RELEASING.md`](../RELEASING.md)). |
 | `develop` | **Permanent active working branch.** Never deleted or force-pushed. All task, feature, bugfix, docs, refactor, test, and ci branches MUST be cut from an up-to-date `develop` and integrated back via **rebase and merge**. |
 
 ### Working Branch Naming (`<type>/<short-kebab-slug>`)
@@ -79,7 +79,7 @@ In the same PR, once checks pass:
 * **Release Promotion PRs (`develop` $\rightarrow$ `main`):**
   * Open a PR from `develop` into `main` with release notes and version bumps.
   * Mark the PR **Ready for review** and ensure `skip-ci` is **not** applied so full CI runs per [`docs/ci.md`](ci.md).
-  * Once CI passes, merge into `main` via **merge commit** and tag the release.
+  * Once CI passes, merge into `main` via **merge commit**, then tag with `scripts/release.sh tag X.Y.Z` ([`RELEASING.md`](../RELEASING.md)).
 
 ---
 
