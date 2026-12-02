@@ -99,6 +99,23 @@ fn nothing_installed_is_no_error() {
 }
 
 #[test]
+fn a_vault_that_is_gone_can_still_be_asked_about() {
+    let sb = sandbox();
+    // Neither the folder nor its parent exists.
+    let gone = sb.home.join("moved/away/vault");
+
+    let status = sb.status(&gone);
+    assert_eq!(status["installed"], false, "{status}");
+    let out = sb.fjord_at(&gone, &["service", "uninstall"], &[]);
+    assert!(out.status.success(), "{}", stderr(&out));
+
+    // Installing is another matter: there is nothing to serve.
+    let out = sb.fjord_at(&gone, &["service", "install"], &[]);
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(fs::read_dir(&sb.home).unwrap().count(), 0);
+}
+
+#[test]
 fn install_stays_on_loopback_and_on_a_fixed_port() {
     let sb = sandbox();
     sb.token();
@@ -241,6 +258,31 @@ esac
         assert!(out.status.success(), "{}", stderr(&out));
         assert!(!plist.exists());
         assert_eq!(sb.loaded(), None);
+    }
+
+    #[test]
+    fn a_definition_that_will_not_load_is_not_left_behind() {
+        let sb = with_launchd();
+
+        // A first install: nothing was there, so nothing is left.
+        sb.set("refuse_bootstrap", "");
+        let out = sb.install("127.0.0.1:18742", &[]);
+        assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+        assert!(stderr(&out).contains("removed again"), "{}", stderr(&out));
+        assert!(sb.definition().is_none());
+        assert_eq!(sb.status(&sb.vault)["installed"], false);
+
+        // A reinstall: the definition that ran is put back.
+        sb.unset("refuse_bootstrap");
+        assert!(sb.install("127.0.0.1:18742", &[]).status.success());
+        let plist = sb.definition().unwrap();
+        let before = fs::read_to_string(&plist).unwrap();
+        sb.set("refuse_bootstrap", "");
+        let out = sb.install("127.0.0.1:18743", &[]);
+        assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+        assert!(stderr(&out).contains("is back"), "{}", stderr(&out));
+        assert_eq!(fs::read_to_string(&plist).unwrap(), before);
+        assert!(before.contains("18742") && !before.contains("18743"));
     }
 
     #[test]
