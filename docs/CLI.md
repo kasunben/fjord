@@ -334,7 +334,8 @@ Run Fjord in the background using launchd (macOS) or systemd user services (Linu
 * `install` needs the vault's token to exist already, because a new token is shown only in a terminal: run `fjord serve --http` there once first. Installing again replaces the definition, so it picks up a new address or a new `fjord` program.
 * The definition gives the server at least its stop wait (see `fjord serve`) before killing it, through launchd's `ExitTimeOut` or systemd's `TimeoutStopSec`, so a write is not cut off half-way. `FJORD_LOCK_WAIT_MS` at install is stored in the service's environment, so the server's wait and the timeout agree.
 * The server's own messages go to `<vault>/.fjord/service.out.log` and `.err.log` (gitignored). They hold only the server's plain lines — never note bodies or tokens.
-* `uninstall` stops the server and removes the definition; logs stay. It is no error when there is none. `status` says whether the service is installed and running (`--json`: `manager`, `installed`, `running`, `state`, `definition`).
+* `uninstall` stops the server and then removes the definition; logs stay. It is no error when there is none. If launchd or systemd will not stop the server, `uninstall` exits 1 and keeps the definition, so a server that still runs is never left without one: fix the cause and run it again. Installing over a running service waits for launchd to let go of the old server before it loads the new one.
+* `status` says whether the service is installed and running (`--json`: `manager`, `installed`, `running`, `state`, `definition`). Under launchd `running` is true only while the service's state is `running`: one that is loaded but waiting to restart after a crash is installed, not running, and `state` says what it is.
 * Exits 2 for a bad `--http` address or port `0`; 1 when launchd or systemd refuses, or the vault has no token yet.
 
 ---
