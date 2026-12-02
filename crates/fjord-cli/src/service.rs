@@ -11,6 +11,8 @@ use std::{
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::Command,
+    thread,
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context as _, Result, bail};
@@ -27,6 +29,10 @@ use crate::Globals;
 /// when the manager needs a whole number: one second over, to be the last
 /// one to give up.
 const STOP_SLACK_SECS: u64 = 1;
+
+/// Seconds more than a server's kill timeout that launchd gets to finish
+/// unloading it, before `fjord service` gives up waiting.
+const UNLOAD_SLACK_SECS: u64 = 5;
 
 /// Arguments for `fjord service`.
 #[derive(Debug, Args)]
@@ -112,23 +118,30 @@ struct Target {
 impl Target {
     fn new(root: PathBuf, addr: SocketAddr) -> Result<Self> {
         let exe = std::env::current_exe().context("cannot find this fjord program")?;
-        let lock_wait = fjord_git::wait_from_env();
-        let stop = stop_wait(lock_wait);
-        // Round the stop wait up to a whole second, then add a second, so
-        // the manager kills the server only after it gave up itself.
-        let stop_secs = stop
-            .as_millis()
-            .div_ceil(1_000)
-            .saturating_add(u128::from(STOP_SLACK_SECS))
-            .min(u64::MAX as u128) as u64;
+        let (lock_wait_ms, stop_secs) = timings();
         Ok(Self {
             slug: slug_of(&root),
             root,
             exe,
             addr,
-            lock_wait_ms: lock_wait.as_millis().min(u64::MAX as u128) as u64,
+            lock_wait_ms,
             stop_secs,
         })
+    }
+
+    /// A target to find a service by, not to install one: its name and its
+    /// definition's place depend on the root alone, so the address stays the
+    /// default.
+    fn named(root: &Path) -> Self {
+        let (lock_wait_ms, stop_secs) = timings();
+        Self {
+            root: root.to_path_buf(),
+            exe: std::env::current_exe().unwrap_or_default(),
+            slug: slug_of(root),
+            addr: DEFAULT_ADDR,
+            lock_wait_ms,
+            stop_secs,
+        }
     }
 
     /// What the service runs: `fjord --vault <root> serve --http <addr>`.
@@ -172,6 +185,22 @@ impl Target {
             Manager::Systemd => Ok(home.join(".config/systemd/user").join(self.unit_name())),
         }
     }
+}
+
+/// What a definition needs of the server's timing: its lock wait in
+/// milliseconds (`FJORD_LOCK_WAIT_MS`), and the seconds a manager must allow
+/// it before a kill. The stop wait is rounded up to a whole second and one
+/// more is added, so the manager kills the server only after it gave up
+/// itself.
+fn timings() -> (u64, u64) {
+    let lock_wait = fjord_git::wait_from_env();
+    let stop_secs = stop_wait(lock_wait)
+        .as_millis()
+        .div_ceil(1_000)
+        .saturating_add(u128::from(STOP_SLACK_SECS))
+        .min(u64::MAX as u128) as u64;
+    let lock_wait_ms = lock_wait.as_millis().min(u64::MAX as u128) as u64;
+    (lock_wait_ms, stop_secs)
 }
 
 /// Eight hex digits that name this vault among the others on one machine.
@@ -265,32 +294,39 @@ fn install(root: PathBuf, args: InstallArgs, globals: &Globals) -> Result<()> {
 }
 
 fn uninstall(root: &Path, globals: &Globals) -> Result<()> {
-    let target = Target {
-        // The address and timings of a gone service do not matter; only the
-        // name is read, and it depends on the root alone.
-        root: root.to_path_buf(),
-        exe: std::env::current_exe().unwrap_or_default(),
-        slug: slug_of(root),
-        addr: DEFAULT_ADDR,
-        lock_wait_ms: 0,
-        stop_secs: 0,
-    };
+    let target = Target::named(root);
     let path = target.definition_path()?;
     if !path.exists() {
         if !globals.quiet {
-            println!("This vault has no background server installed.");
+            println!(
+                "No background server is installed for the vault at {}.",
+                root.display()
+            );
         }
         return Ok(());
     }
-    let stopped = match Manager::current()? {
+    let manager = Manager::current()?;
+    // The definition goes only once the server is down: removed first, a
+    // server that would not stop would run on with nothing left to find it
+    // by, and neither `status` nor `uninstall` could reach it again.
+    let stopped = match manager {
         Manager::Launchd => stop_launchd(&target),
         Manager::Systemd => stop_systemd(&target),
     };
-    // Whatever answered, the definition goes: the service is gone from
-    // here on, and a manager that could not be reached will not reload a
-    // definition that is not there.
+    stopped.with_context(|| {
+        format!(
+            "the background server could not be stopped, so its definition stays at {}: \
+             fix that and run `fjord service uninstall` again",
+            path.display()
+        )
+    })?;
     fs::remove_file(&path).with_context(|| format!("cannot remove {}", path.display()))?;
-    stopped?;
+    if manager == Manager::Systemd {
+        // systemd forgets the unit only when it reloads, and the file must be
+        // gone by then.
+        tool_ok("systemctl", &["--user", "daemon-reload"])
+            .context("the definition is removed, but systemd would not reload")?;
+    }
     if !globals.quiet {
         println!(
             "Removed the background server for this vault ({}).",
@@ -301,14 +337,7 @@ fn uninstall(root: &Path, globals: &Globals) -> Result<()> {
 }
 
 fn status(root: &Path, globals: &Globals) -> Result<()> {
-    let target = Target {
-        root: root.to_path_buf(),
-        exe: std::env::current_exe().unwrap_or_default(),
-        slug: slug_of(root),
-        addr: DEFAULT_ADDR,
-        lock_wait_ms: 0,
-        stop_secs: 0,
-    };
+    let target = Target::named(root);
     let path = target.definition_path()?;
     let installed = path.exists();
     let manager = Manager::current()?;
@@ -339,7 +368,10 @@ fn status(root: &Path, globals: &Globals) -> Result<()> {
         return Ok(());
     }
     if !installed {
-        println!("This vault has no background server installed. Run `fjord service install`.");
+        println!(
+            "No background server is installed for the vault at {}. Run `fjord service install`.",
+            root.display()
+        );
     } else if running {
         println!(
             "The background server is installed and running. Definition: {}",
@@ -355,13 +387,11 @@ fn status(root: &Path, globals: &Globals) -> Result<()> {
     Ok(())
 }
 
-/// A server put down at install time must be taken down before its
-/// definition is replaced, so the new one takes effect.
+/// Load the service. A server of an older definition must be down first, or
+/// the new one does not take effect (and launchd refuses to load it twice).
 fn load_launchd(target: &Target) -> Result<()> {
+    stop_launchd(target)?;
     let domain = launchd_domain()?;
-    let name = format!("{domain}/{}", target.service_name());
-    // Not loaded yet: bootout fails, and that is fine.
-    let _ = tool("launchctl", &["bootout", &name]);
     let path = target.definition_path()?;
     tool_ok(
         "launchctl",
@@ -371,15 +401,29 @@ fn load_launchd(target: &Target) -> Result<()> {
     Ok(())
 }
 
+/// Take the service down, if launchd has it loaded. An error means launchd
+/// would not, so the server may run on.
 fn stop_launchd(target: &Target) -> Result<()> {
-    // A service that was never loaded cannot be booted out, and one whose
-    // definition is gone will not be loaded again: only a bootout error
-    // worth printing about is kept, and the definition goes either way.
-    let Ok(domain) = launchd_domain() else {
+    let name = launchd_name(target)?;
+    // Never loaded, or already unloaded: nothing to stop.
+    if launchd_print(&name)?.is_none() {
         return Ok(());
-    };
-    let name = format!("{domain}/{}", target.service_name());
-    let _ = tool("launchctl", &["bootout", &name]);
+    }
+    tool_ok("launchctl", &["bootout", &name]).context("launchd would not stop the server")?;
+    // `bootout` can return while the server is still being taken down, and
+    // loading a service launchd still holds fails: wait until it lets go, as
+    // long as the server may take to stop and a few seconds over.
+    let patience = Duration::from_secs(target.stop_secs.saturating_add(UNLOAD_SLACK_SECS));
+    let deadline = Instant::now() + patience;
+    while launchd_print(&name)?.is_some() {
+        if Instant::now() >= deadline {
+            bail!(
+                "launchd still holds the server {} s after it was told to stop",
+                patience.as_secs()
+            );
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
     Ok(())
 }
 
@@ -387,17 +431,25 @@ fn stop_launchd(target: &Target) -> Result<()> {
 /// succeeds for any loaded service, including one that is `not running`, so
 /// only the state tells whether it runs.
 fn print_launchd(target: &Target) -> (bool, Option<String>) {
-    let Ok(domain) = launchd_domain() else {
-        return (false, None);
-    };
-    let name = format!("{domain}/{}", target.service_name());
-    let Ok(out) = Command::new("launchctl").args(["print", &name]).output() else {
-        return (false, None);
-    };
-    if !out.status.success() {
-        return (false, None);
+    match launchd_name(target).and_then(|name| launchd_print(&name)) {
+        Ok(Some(text)) => launchd_report(&text),
+        _ => (false, None),
     }
-    launchd_report(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// `gui/<uid>/<label>`: how launchd names this service.
+fn launchd_name(target: &Target) -> Result<String> {
+    Ok(format!("{}/{}", launchd_domain()?, target.service_name()))
+}
+
+/// What `launchctl print` says of a service, or `None` when launchd does not
+/// have it loaded.
+fn launchd_print(name: &str) -> Result<Option<String>> {
+    let out = tool("launchctl", &["print", name])?;
+    Ok(out
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned()))
 }
 
 /// Read what `launchctl print` said of a loaded service: whether it runs,
@@ -433,12 +485,19 @@ fn load_systemd(target: &Target) -> Result<()> {
     Ok(())
 }
 
+/// Take the service down and stop it starting at login. An error means the
+/// server may still run: systemd would not stop it, or cannot say.
 fn stop_systemd(target: &Target) -> Result<()> {
     let unit = target.unit_name();
-    // Not enabled, or already stopped: carry on and remove the definition.
-    let _ = tool("systemctl", &["--user", "disable", "--now", &unit]);
-    tool_ok("systemctl", &["--user", "daemon-reload"])?;
-    Ok(())
+    let Err(refused) = tool_ok("systemctl", &["--user", "disable", "--now", &unit]) else {
+        return Ok(());
+    };
+    // A unit that is down already is no reason to refuse; one that may be
+    // up, or a manager that cannot be asked, is.
+    match systemctl_out("is-active", target).as_deref() {
+        Some("inactive" | "failed") => Ok(()),
+        _ => Err(refused.context("systemd would not stop the server")),
+    }
 }
 
 fn systemctl_out(verb: &str, target: &Target) -> Option<String> {
