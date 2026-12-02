@@ -9,6 +9,7 @@ mod log;
 mod notes;
 mod prompt;
 mod serve;
+mod service;
 mod status;
 
 use std::{path::PathBuf, process::ExitCode};
@@ -80,6 +81,8 @@ enum Command {
     Doctor(doctor::DoctorArgs),
     /// Run the MCP server for AI agents and apps.
     Serve(serve::ServeArgs),
+    /// Run the MCP server in the background at login.
+    Service(service::ServiceArgs),
 }
 
 /// Global options every command can read.
@@ -170,6 +173,7 @@ fn main() -> ExitCode {
         Command::Config(args) => config::run(args, globals),
         Command::Doctor(args) => doctor::run(args, globals),
         Command::Serve(args) => serve::run(args, globals),
+        Command::Service(args) => service::run(args, globals),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
