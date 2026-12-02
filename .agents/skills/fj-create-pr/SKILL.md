@@ -10,7 +10,7 @@ Run this skill only when explicitly requested by the developer after `/fj-verify
 1. **Pre-Flight Checks:**
    * Confirm `CURRENT_TASK.md` has been removed and working tree has no uncommitted changes (`git status`).
    * Confirm the current branch is neither `main` nor `develop`, matches `<type>/<short-kebab-slug>` (`feat/`, `fix/`, `docs/`, `chore/`, `refactor/`, `test/`, `ci/`), and is rebased/up to date with `origin/develop`.
-   * Verify all commits on the branch follow [Conventional Commits v1.0.0](https://www.conventionalcommits.org/en/v1.0.0/) (`<type>[optional (<scope>)][optional !]: <description>`, `<= 72` chars).
+   * Verify all commits on the branch follow [Conventional Commits v1.0.0](https://www.conventionalcommits.org/en/v1.0.0/) (`<type>[optional (<scope>)][optional !]: <description>`, `<= 72` chars), each with a body saying *why* and what verification ran, and—when agent-assisted—exactly one `Co-Authored-By:` trailer per `CONTRIBUTING.md` §Body & Co-Authorship. The PR body ends with `🤖 Generated with <Harness> + <Model>`.
    * Run `./scripts/check-skills-sync.sh` one final time.
 
 2. **Push Branch:**
