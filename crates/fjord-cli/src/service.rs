@@ -305,7 +305,7 @@ fn status(root: &Path, globals: &Globals) -> Result<()> {
     let path = target.definition_path()?;
     let installed = path.exists();
     let manager = Manager::current()?;
-    let (loaded, state) = if !installed {
+    let (running, state) = if !installed {
         (false, None)
     } else {
         match manager {
@@ -320,7 +320,7 @@ fn status(root: &Path, globals: &Globals) -> Result<()> {
         let report = serde_json::json!({
             "manager": match manager { Manager::Launchd => "launchd", Manager::Systemd => "systemd" },
             "installed": installed,
-            "running": loaded,
+            "running": running,
             "state": state,
             "definition": path.display().to_string(),
         });
@@ -333,16 +333,15 @@ fn status(root: &Path, globals: &Globals) -> Result<()> {
     }
     if !installed {
         println!("This vault has no background server installed. Run `fjord service install`.");
-    } else if loaded {
+    } else if running {
         println!(
-            "The background server is installed and running ({}). Definition: {}",
-            state.as_deref().unwrap_or("running"),
+            "The background server is installed and running. Definition: {}",
             path.display()
         );
     } else {
         println!(
-            "The background server is installed but not running ({}). Load it again with \
-             `fjord service install`, or remove it with `fjord service uninstall`.",
+            "The background server is installed but not running (state: {}). Load it again \
+             with `fjord service install`, or remove it with `fjord service uninstall`.",
             state.as_deref().unwrap_or("not loaded")
         );
     }
@@ -377,7 +376,9 @@ fn stop_launchd(target: &Target) -> Result<()> {
     Ok(())
 }
 
-/// Whether launchd has the service loaded, and its state in one word.
+/// Whether launchd is running the service, and its state: `launchctl print`
+/// succeeds for any loaded service, including one that is `not running`, so
+/// only the state tells whether it runs.
 fn print_launchd(target: &Target) -> (bool, Option<String>) {
     let Ok(domain) = launchd_domain() else {
         return (false, None);
@@ -389,12 +390,18 @@ fn print_launchd(target: &Target) -> (bool, Option<String>) {
     if !out.status.success() {
         return (false, None);
     }
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let state = stdout
+    launchd_report(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// Read what `launchctl print` said of a loaded service: whether it runs,
+/// and its own `state = ...` line, the first one. Later ones (an endpoint's
+/// `state = active`, `job state = ...`) are not the service's.
+fn launchd_report(print: &str) -> (bool, Option<String>) {
+    let state = print
         .lines()
         .find_map(|line| line.trim().strip_prefix("state = ").map(str::trim))
         .map(str::to_owned);
-    (true, state)
+    (state.as_deref() == Some("running"), state)
 }
 
 /// `gui/<uid>`: launchd's per-login domain, where user agents start at login.
@@ -702,6 +709,30 @@ mod tests {
         );
         assert!(wild.lines().all(|l| !l.starts_with('"')));
         assert!(wild.contains(r#""a?b\\c\"d""#));
+    }
+
+    #[test]
+    fn a_loaded_service_runs_only_when_launchd_says_running() {
+        // Shaped like `launchctl print gui/<uid>/<label>`: the service's own
+        // state comes first, an endpoint's and the job's come after it.
+        let print = |state: &str| {
+            format!(
+                "gui/501/dev.fjord.server-00112233 = {{\n\tactive count = 0\n\
+                 \ttype = LaunchAgent\n\tstate = {state}\n\n\tendpoints = {{\n\
+                 \t\t\"x\" = {{\n\t\t\tstate = active\n\t\t}}\n\t}}\n\
+                 \tjob state = exited\n}}\n"
+            )
+        };
+        assert_eq!(
+            launchd_report(&print("running")),
+            (true, Some("running".into()))
+        );
+        // Loaded but idle, crashed and waiting to start: not running.
+        for state in ["not running", "waiting", "spawn scheduled"] {
+            assert_eq!(launchd_report(&print(state)), (false, Some(state.into())));
+        }
+        // No state line of its own (a `job state` is not one): not running.
+        assert_eq!(launchd_report("\tjob state = running\n"), (false, None));
     }
 
     #[test]
