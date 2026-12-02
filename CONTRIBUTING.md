@@ -128,9 +128,18 @@ Use a concise crate or subsystem scope when applicable: `core`, `git`, `index`, 
 
 1. **Header length:** Keep the first line $\le 72$ characters, written in imperative mood, lowercase description, with no trailing period.
 2. **Breaking changes:** Append `!` before `:` (e.g., `feat(mcp)!: require signed capability tokens`) and include a `BREAKING CHANGE: <explanation>` footer (correlates with `MAJOR` in SemVer).
-3. **Body & Co-Authorship:** Include a concise body explaining *why* and what verification ran. When an AI agent assists, include an appropriate trailer:
-   * `Co-Authored-By: Claude Code <noreply@anthropic.com>`
-   * `Co-Authored-By: OpenAI Codex <noreply@openai.com>`
+3. **Body & Co-Authorship:** Include a concise body explaining *why* and what verification ran. Every agent-assisted commit ends with exactly one trailer:
+
+   ```text
+   Co-Authored-By: <Harness> + <Model> <noreply@<harness-home-domain>>
+   ```
+
+   Use the exact harness and model names the session reports about itself; fall back to `noreply@localhost` for a harness with no home domain. Examples:
+   * `Co-Authored-By: Claude Code + Claude <noreply@anthropic.com>`
+   * `Co-Authored-By: OpenAI Codex + GPT-5 <noreply@openai.com>`
+   * `Co-Authored-By: Pi + Qwen3.8-Flash-Next <noreply@pi.dev>`
+
+   The matching PR body ends with `🤖 Generated with <Harness> + <Model>`.
 
 ### Examples
 
