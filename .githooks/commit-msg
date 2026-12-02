@@ -13,13 +13,10 @@ case $(printf '%s\n' "$text" | awk 'NF{print;exit}') in
 esac
 
 header=$(printf '%s\n' "$text" | awk 'NF{print;exit}')
+# Refuse the commit: say why on standard error, with the header, and stop.
 fail() {
-    printf '%s\n' "$header" | awk -v m="$1" 'length > 72 {
-        printf "commit-msg: %s (line is %d chars, max 72):\n%s\n", m, length, $0; exit 1
-    }' && {
-        printf 'commit-msg: %s:\n%s\n' "$1" "$header" >&2
-        exit 1
-    }
+    printf 'commit-msg: %s:\n%s\n' "$1" "$header" >&2
+    exit 1
 }
 
 # Header: <type>[(<scope>)][!]: <lowercase description>, <= 72 chars.
@@ -29,6 +26,9 @@ printf '%s' "$header" | grep -Eq \
 case $header in
     *.) fail "header must not end with a period" ;;
 esac
+# Every header, well formed or not, stays within 72 characters.
+width=$(printf '%s' "$header" | awk '{ print length($0) }')
+[ "$width" -le 72 ] || fail "header is $width characters; the limit is 72"
 
 # A ! must mean a BREAKING CHANGE footer, and one must mean a !.
 case $header in
