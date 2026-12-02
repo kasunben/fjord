@@ -1,0 +1,54 @@
+# Dependency policy, enforced by `cargo deny check` in CI (ci.yml, `deny`).
+#
+# Fjord handles people's notes and, from M2, their keys, so the dependency
+# tree is part of the threat model. Four questions are asked of it: known
+# advisories, licences we can ship, unexpected sources, and wildcard
+# versions. Every `ignore` must carry a reason and be removed when stale.
+
+[graph]
+all-features = true
+
+[advisories]
+# `all`, not `workspace`: an unmaintained crate deep in the tree still ships.
+unmaintained = "all"
+yanked = "deny"
+ignore = [
+  { id = "RUSTSEC-2026-0543", reason = """
+`chrono` is unmaintained (no vulnerability). Fjord does not depend on it: it
+arrives only through `rmcp` and `schemars` (`cargo tree -i chrono`), the MCP
+SDK and its JSON Schema generator, and nothing here has a replacement for
+either. Revisit when either drops `chrono`; remove this entry then, since a
+stale ignore would silently waive it if it came back.
+""" },
+]
+
+[licenses]
+# Fjord is MPL-2.0 (file-level copyleft); its dependencies must stay
+# permissive so that remains true. A copyleft-only dependency should fail here
+# rather than surprise someone at release time. Only licences in use are
+# listed; add one deliberately when a new dependency needs it.
+allow = [
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-3-Clause",
+  "MIT",
+  "MPL-2.0",
+  "Unicode-3.0",
+  "Unlicense",
+  "Zlib",
+]
+confidence-threshold = 0.9
+
+[sources]
+# A git dependency or an unchosen registry is how a supply chain gets
+# quietly redirected, invisibly in a Cargo.lock diff.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# Path dependencies inside the workspace carry a version, but this keeps
+# the wildcard rule from tripping on any that do not.
+allow-wildcard-paths = true

@@ -1,0 +1,147 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/kasunben/fjord/v0.1.0/schemas/fjord-v1.json",
+  "title": "Fjord vault manifest (fjord.json), version 1",
+  "description": "See SPEC.md §6.3. Cross-field rules that JSON Schema cannot express are enforced by fjord-core: unique device ids, backup names and provider names; zone folders differing case-insensitively; curator.device_id naming a listed device; encrypt_archive=false only when encryption.enabled is true.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "vault_id"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "version": { "const": 1 },
+    "vault_id": { "$ref": "#/$defs/ulid" },
+    "paths": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "raw": { "$ref": "#/$defs/dirName", "default": "raw" },
+        "wiki": { "$ref": "#/$defs/dirName", "default": "wiki" },
+        "out": { "$ref": "#/$defs/dirName", "default": "out" }
+      }
+    },
+    "devices": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["device_id", "name", "preset"],
+        "properties": {
+          "device_id": { "$ref": "#/$defs/deviceId" },
+          "name": { "$ref": "#/$defs/nonEmpty", "maxLength": 64 },
+          "preset": { "$ref": "#/$defs/preset" }
+        }
+      }
+    },
+    "encryption": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean", "default": false },
+        "hashed_wiki_paths": { "type": "boolean", "default": false },
+        "capture_default_sensitivity": { "$ref": "#/$defs/sensitivity", "default": "private" }
+      }
+    },
+    "raw": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max_file_mb": { "type": "integer", "minimum": 1, "maximum": 100, "default": 25 }
+      }
+    },
+    "curator": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["device_id"],
+      "properties": {
+        "device_id": { "$ref": "#/$defs/deviceId" },
+        "providers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "kind", "model", "max_sensitivity"],
+            "properties": {
+              "name": { "$ref": "#/$defs/slug" },
+              "kind": { "enum": ["openai-compatible", "anthropic"] },
+              "base_url": { "type": "string", "pattern": "^https?://.+" },
+              "model": { "$ref": "#/$defs/nonEmpty" },
+              "max_sensitivity": { "$ref": "#/$defs/sensitivity" },
+              "enabled": { "type": "boolean", "default": true }
+            },
+            "if": { "properties": { "kind": { "const": "openai-compatible" } } },
+            "then": { "required": ["base_url"] }
+          }
+        },
+        "auto_merge_sources": { "type": "array", "items": { "$ref": "#/$defs/slug" } },
+        "max_changes_per_run": { "type": "integer", "minimum": 1, "default": 25 }
+      }
+    },
+    "embedding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "model"],
+      "properties": {
+        "kind": { "enum": ["local"] },
+        "model": { "$ref": "#/$defs/nonEmpty" }
+      }
+    },
+    "privacy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "detectors": { "type": "boolean", "default": true },
+        "ner": { "type": "boolean", "default": true }
+      }
+    },
+    "git": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "remote": { "$ref": "#/$defs/nonEmpty", "default": "origin" },
+        "branch": { "$ref": "#/$defs/nonEmpty", "default": "main" },
+        "push_idle_seconds": { "type": "integer", "minimum": 1, "maximum": 86400, "default": 60 }
+      }
+    },
+    "backups": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "provider"],
+        "properties": {
+          "name": { "$ref": "#/$defs/slug" },
+          "provider": { "enum": ["folder", "rclone"] },
+          "path": { "$ref": "#/$defs/nonEmpty" },
+          "remote": { "type": "string", "pattern": ":" },
+          "encrypt_archive": { "type": "boolean", "default": true },
+          "schedule_cron": { "type": "string", "pattern": "^\\s*\\S+(\\s+\\S+){4}\\s*$" }
+        },
+        "oneOf": [
+          {
+            "properties": { "provider": { "const": "folder" } },
+            "required": ["path"],
+            "not": { "required": ["remote"] }
+          },
+          {
+            "properties": { "provider": { "const": "rclone" } },
+            "required": ["remote"],
+            "not": { "required": ["path"] }
+          }
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "ulid": { "type": "string", "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$" },
+    "deviceId": { "type": "string", "pattern": "^[a-z0-9]{4,16}$" },
+    "slug": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$" },
+    "nonEmpty": { "type": "string", "pattern": "\\S" },
+    "dirName": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$",
+      "not": { "pattern": "^[Kk][Ee][Yy][Ss]$" }
+    },
+    "sensitivity": { "enum": ["public", "internal", "private", "secret"] },
+    "preset": { "enum": ["owner", "curator", "capture", "assistant", "reader"] }
+  }
+}

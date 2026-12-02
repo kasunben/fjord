@@ -1,21 +1,20 @@
-Rust & Cargo build artifacts
+# Rust & Cargo build artifacts
 
 /target/
-/*.rs.bk
+**/*.rs.bk
 *.pdb
-Cargo.lock
 
-WebAssembly & JS/TS test artifacts (if any)
+# WebAssembly & JS/TS test artifacts (if any)
 
 pkg/
 wasm-pack.log
 node_modules/
 
-Transient AI agent task state (never commit)
+# Transient AI agent task state (never commit)
 
 CURRENT_TASK.md
 
-Local Fjord vault, SQLite index, & key test fixtures
+# Local Fjord vault, SQLite index, & key test fixtures
 
 .fjord/
 *.sqlite
@@ -23,12 +22,12 @@ Local Fjord vault, SQLite index, & key test fixtures
 *.sqlite-wal
 *.sqlite-shm
 *.age
-.key
+*.key
 .env
-.env.
+.env.*
 !.env.example
 
-OS & Editor files
+# OS & Editor files
 
 .DS_Store
 Thumbs.db
@@ -41,7 +40,7 @@ Thumbs.db
 *.swo
 *~
 
-Logs & temporary files
+# Logs & temporary files
 
 *.log
 /tmp/

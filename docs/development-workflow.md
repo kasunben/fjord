@@ -2,7 +2,7 @@
 
 This document defines how human developers and AI coding agents (**Claude Code, Codex, Antigravity, OpenCode, and Open WebUI**) execute tasks, maintain token efficiency, verify changes, and promote releases in **Fjord**.
 
-* **Architecture & Schemas:** [`docs/SPEC.md`](SPEC.md)
+* **Architecture & Schemas:** [`SPEC.md`](../SPEC.md)
 * **Branching, Commits & PR Conventions:** [`CONTRIBUTING.md`](../CONTRIBUTING.md)
 * **CI Pipeline & Release Trigger Rules:** [`docs/ci.md`](ci.md)
 * **Agent Rules & Invariants:** [`AGENTS.md`](../AGENTS.md)
@@ -15,11 +15,11 @@ Fjord uses a strict two-branch trunk model so active development never destabili
 
 | Branch | Role & Protection Rules |
 | :--- | :--- |
-| `main` | **Protected stable release branch.** Direct pushes and feature PRs against `main` are forbidden. Updated exclusively via `develop` $\rightarrow$ `main` promotion PRs using a **merge commit** and tagged for release (`vX.Y.Z`). |
+| `main` | **Protected stable release branch.** Direct pushes and feature PRs against `main` are forbidden. Updated exclusively via `develop` $\rightarrow$ `main` promotion PRs using a **merge commit** and tagged for release (`fjord-cli-vX.Y.Z`, by `scripts/release.sh tag`; see [`RELEASING.md`](../RELEASING.md)). |
 | `develop` | **Permanent active working branch.** Never deleted or force-pushed. All task, feature, bugfix, docs, refactor, test, and ci branches MUST be cut from an up-to-date `develop` and integrated back via **rebase and merge**. |
 
 ### Working Branch Naming (`<type>/<short-kebab-slug>`)
-Every branch cut from `develop` MUST use lowercase kebab-case with a valid prefix (`feat/`, `fix/`, `docs/`, `chore/`, `refactor/`, `test/`, `ci/`), e.g., `feat/e01-t01-cargo-workspace` or `fix/mcp-pii-redaction`. See [`CONTRIBUTING.md`](../CONTRIBUTING.md) for the full prefix table.
+Every branch cut from `develop` MUST use lowercase kebab-case with a valid prefix (`feat/`, `fix/`, `docs/`, `chore/`, `refactor/`, `test/`, `ci/`), e.g., `feat/m0-t01-cargo-workspace` or `fix/mcp-pii-redaction`. See [`CONTRIBUTING.md`](../CONTRIBUTING.md) for the full prefix table.
 
 ### Commit Convention (Conventional Commits v1.0.0)
 All commits and PR titles MUST follow [Conventional Commits v1.0.0](https://www.conventionalcommits.org/en/v1.0.0/):
@@ -39,7 +39,7 @@ Every implementation task follows five token-lean phases:
 ### Phase 1: Task Start (`/fj-task-start`)
 1. Confirm an explicit task ID (e.g., `1.2`) or workstream leg (e.g., `workstream 0001 leg 1`)—never guess the next task.
 2. Sync `develop` (`git switch develop && git pull`) and verify a clean working tree.
-3. Read only the assigned task block in `docs/epics/<file>.md` (or `docs/workstreams/<file>.md`) and the specific sections of `docs/SPEC.md` cited by that task.
+3. Read only the assigned task block in `docs/epics/<file>.md` (or `docs/workstreams/<file>.md`) and the specific sections of `SPEC.md` cited by that task.
 4. Create `CURRENT_TASK.md` (`<= 100` lines, gitignored) capturing `Target`, `Branch`, `Spec sections`, `Goal`, `Deliverables`, and `Checklist`.
 5. Branch from `develop` using `<type>/<short-kebab-slug>` (`feat/*`, `fix/*`, `docs/*`, `chore/*`, `refactor/*`, `test/*`, `ci/*`).
 6. Output a concise 3–5 bullet implementation plan before editing files.
@@ -58,15 +58,16 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo check --target wasm32-unknown-unknown -p fjord-core
+cargo test --target wasm32-unknown-unknown -p fjord-core
 ./scripts/check-skills-sync.sh
 ```
 
-* If the diff touches `fjord-core` (crypto/privacy), `fjord-git`, `fjord-mcp`, `fjord-backup`, or CLI auth/keys, run `/fj-security-check` to verify zero-plaintext encrypted remotes, server-enforced `TrustTier` redaction, safe `Command::args` execution, and zero PII/token logging.
+* If the diff touches `fjord-core` (crypto/privacy), `fjord-git`, `fjord-mcp`, `fjord-backup`, or CLI auth/keys, run `/fj-security-check` to verify zero-plaintext encrypted remotes, server-enforced scopes and redaction, safe `Command::args` execution, and zero PII/token logging.
 * Agents report results as a compact **Pass/Fail Summary Table** rather than pasting raw compiler logs.
 
 ### Phase 4: Documentation & State Closeout (`/fj-update-task-docs`)
 In the same PR, once checks pass:
-1. Update `docs/SPEC.md` if any configuration schema, CLI flag, MCP tool, or security behavior changed.
+1. Update `SPEC.md` if any configuration schema, MCP tool, or security behavior changed, and `docs/CLI.md` if any CLI command, flag, exit code, or output shape changed.
 2. Mark the completed task row `✅` in `docs/ROADMAP.md` and update the heading (`#### ✅ <id> — ...`) in `docs/epics/<file>.md`.
 3. Keep `.agents/skills/` and `.claude/skills/` byte-identical (`./scripts/check-skills-sync.sh`).
 4. Delete `CURRENT_TASK.md` (`rm -f CURRENT_TASK.md`) so transient task state is never committed.
@@ -78,7 +79,7 @@ In the same PR, once checks pass:
 * **Release Promotion PRs (`develop` $\rightarrow$ `main`):**
   * Open a PR from `develop` into `main` with release notes and version bumps.
   * Mark the PR **Ready for review** and ensure `skip-ci` is **not** applied so full CI runs per [`docs/ci.md`](ci.md).
-  * Once CI passes, merge into `main` via **merge commit** and tag the release.
+  * Once CI passes, merge into `main` via **merge commit**, then tag with `scripts/release.sh tag X.Y.Z` ([`RELEASING.md`](../RELEASING.md)).
 
 ---
 

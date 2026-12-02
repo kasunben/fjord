@@ -1,0 +1,82 @@
+{
+  "$schema": "https://raw.githubusercontent.com/kasunben/fjord/v0.1.0/schemas/fjord-v1.json",
+  "version": 1,
+  "vault_id": "01JDX5W6Q8T2Z3N4M5P6R7S8T9",
+  "paths": {
+    "raw": "raw",
+    "wiki": "wiki",
+    "out": "out"
+  },
+  "devices": [
+    {
+      "device_id": "k7f3",
+      "name": "MacBook Pro",
+      "preset": "owner"
+    },
+    {
+      "device_id": "p9x2",
+      "name": "Pixel 9",
+      "preset": "capture"
+    }
+  ],
+  "encryption": {
+    "enabled": true,
+    "hashed_wiki_paths": false,
+    "capture_default_sensitivity": "private"
+  },
+  "raw": {
+    "max_file_mb": 25
+  },
+  "curator": {
+    "device_id": "k7f3",
+    "providers": [
+      {
+        "name": "local",
+        "kind": "openai-compatible",
+        "base_url": "http://127.0.0.1:11434/v1",
+        "model": "llama3.1",
+        "max_sensitivity": "secret"
+      },
+      {
+        "name": "claude",
+        "kind": "anthropic",
+        "model": "claude-sonnet-5-5",
+        "max_sensitivity": "internal",
+        "enabled": false
+      }
+    ],
+    "auto_merge_sources": [
+      "cli"
+    ],
+    "max_changes_per_run": 25
+  },
+  "embedding": {
+    "kind": "local",
+    "model": "bge-small-en-v1.5"
+  },
+  "privacy": {
+    "detectors": true,
+    "ner": true
+  },
+  "git": {
+    "remote": "origin",
+    "branch": "main",
+    "push_idle_seconds": 60
+  },
+  "backups": [
+    {
+      "name": "icloud",
+      "provider": "folder",
+      "path": "~/Library/Mobile Documents/com~apple~CloudDocs/FjordBackups",
+      "encrypt_archive": true,
+      "schedule_cron": "0 */6 * * *"
+    },
+    {
+      "name": "gdrive",
+      "provider": "rclone",
+      "remote": "gdrive:FjordBackups",
+      "encrypt_archive": false,
+      "schedule_cron": "0 2 * * *"
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+[package]
+name = "fjord-wasm"
+description = "WebAssembly bindings exposing fjord-core to apps."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+# Not published until it holds real code (see RELEASING.md).
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+fjord-core.workspace = true

@@ -18,17 +18,18 @@ Execute this skill whenever starting a new task or workstream leg:
    * Create a new branch off `develop` using `<type>/<short-kebab-slug>` (lowercase kebab-case) with an approved prefix from `CONTRIBUTING.md` (`feat/`, `fix/`, `docs/`, `chore/`, `refactor/`, `test/`, `ci/`), e.g., `feat/e01-t02-vault-manifest`.
 
 3. **Bounded Context Loading:**
-   * Read **only** the assigned task block in `docs/epics/<file>.md` (or `docs/workstreams/<file>.md`) and the exact sections of `docs/SPEC.md` cited by that task.
+   * Read **only** the assigned task block in `docs/epics/<file>.md` (or `docs/workstreams/<file>.md`) and the exact sections of `SPEC.md` cited by that task.
    * Do not load unrelated crates, epics, or historical docs into context.
 
 4. **Create Transient Tracker (`CURRENT_TASK.md`):**
    * Write `CURRENT_TASK.md` (`<= 100` lines, gitignored) at the repository root containing:
      * `Target:` Epic task ID(s) or workstream leg
      * `Branch:` `<type>/<short-kebab-slug>`
-     * `Spec sections:` Cited `docs/SPEC.md` sections
+     * `Spec sections:` Cited `SPEC.md` sections
      * `Goal:` 1–2 sentence objective
      * `Deliverables:` Exact files/crates to create or modify
      * `Checklist:` Atomic implementation and verification steps
 
 5. **Output Concise Plan:**
    * Present a 3–5 bullet implementation plan (including planned Conventional Commits `<type>(<scope>): <description>` checkpoints) and begin implementation immediately.
+   * Every checkpoint commit also carries a short body saying *why* and what verification ran, and, when agent-assisted, ends with exactly one `Co-Authored-By: <Harness> + <Model> <noreply@<harness-home-domain>>` trailer (`CONTRIBUTING.md` §Body & Co-Authorship).

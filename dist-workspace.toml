@@ -1,0 +1,60 @@
+[workspace]
+members = ["cargo:."]
+
+# Release builds, by `dist` (formerly cargo-dist). RELEASING.md explains the
+# whole flow; this file is the only place the release workflow is configured.
+# `.github/workflows/fjord-cli-release.yml` is GENERATED from it by
+# `dist generate` and must never be edited by hand: its `plan` job fails if
+# the file differs from what dist would write.
+[dist]
+cargo-dist-version = "0.33.0"
+ci = "github"
+
+# Installers are published into the GitHub release itself, so the command a
+# user runs points at a release asset and nothing else.
+installers = ["shell", "homebrew"]
+
+# macOS and Linux only: SPEC.md §Platforms puts Windows later, and the
+# service manager (launchd, systemd) is Unix-only.
+#
+# Linux is musl, not gnu, so one static binary runs on any distribution; a
+# glibc build inherits the build machine's glibc as a floor.
+targets = [
+  "aarch64-apple-darwin",
+  "x86_64-apple-darwin",
+  "aarch64-unknown-linux-musl",
+  "x86_64-unknown-linux-musl",
+]
+
+# A release is cut by pushing a tag, and nothing else publishes.
+publish-prereleases = false
+
+# docs/ci.md: no CI on pull requests other than the develop -> main release
+# gate, and that gate is ci.yml's job. dist's default would run its `plan`
+# job on every PR.
+pr-run-mode = "skip"
+
+# The CLI's workflow wakes only for `fjord-cli-vX.Y.Z` tags, so later
+# components (the WASM package, M7) can tag releases of their own without
+# starting it. The workflow file is named after the namespace.
+tag-namespace = "fjord-cli"
+
+# Homebrew, through a tap: `brew install kasunben/tap/fjord`. dist writes a
+# formula that installs the prebuilt archives already on the release, and the
+# `homebrew` publish job pushes it to the tap with the repository secret
+# HOMEBREW_TAP_TOKEN (a fine-grained token with Contents: write on the tap).
+# Without the secret the release still publishes and the tap goes stale, so
+# `scripts/release.sh tag` checks for it before tagging.
+tap = "kasunben/homebrew-tap"
+publish-jobs = ["homebrew"]
+
+# Runners are named rather than left to dist's defaults:
+# - macOS 14 images are retired; macos-15 is Apple silicon, so the binary is
+#   the same target. The Intel build stays a cross-compile from it.
+# - rusqlite bundles SQLite as C, so aarch64 musl is built natively on an Arm
+#   runner instead of cross-compiled without a C toolchain for the target.
+[dist.github-custom-runners]
+aarch64-apple-darwin = "macos-15"
+x86_64-apple-darwin = "macos-15"
+aarch64-unknown-linux-musl = "ubuntu-24.04-arm"
+x86_64-unknown-linux-musl = "ubuntu-24.04"
