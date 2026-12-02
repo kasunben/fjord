@@ -221,15 +221,49 @@ fn home() -> Result<PathBuf> {
 
 /// Run `fjord service`.
 pub fn run(args: ServiceArgs, globals: Globals) -> Result<()> {
+    match args.command {
+        ServiceCommand::Install(args) => install(open_root(&globals)?, args, &globals),
+        // A service outlives its vault's folder: when the folder is moved or
+        // deleted, `uninstall` and `status` still find it by the path given.
+        ServiceCommand::Uninstall => uninstall(&root_or_gone(&globals)?, &globals),
+        ServiceCommand::Status => status(&root_or_gone(&globals)?, &globals),
+    }
+}
+
+/// The canonical root of the vault asked for.
+fn open_root(globals: &Globals) -> Result<PathBuf> {
     let found = Vault::open(globals.vault.as_deref())?;
-    let root = found
+    found
         .root
         .canonicalize()
-        .with_context(|| format!("cannot open {}", found.root.display()))?;
-    match args.command {
-        ServiceCommand::Install(args) => install(root, args, &globals),
-        ServiceCommand::Uninstall => uninstall(&root, &globals),
-        ServiceCommand::Status => status(&root, &globals),
+        .with_context(|| format!("cannot open {}", found.root.display()))
+}
+
+/// The vault's root, or, when it cannot be opened and `--vault` named it, the
+/// place it was.
+fn root_or_gone(globals: &Globals) -> Result<PathBuf> {
+    match open_root(globals) {
+        Ok(root) => Ok(root),
+        Err(err) => match globals.vault.as_deref().and_then(gone_root) {
+            Some(root) => Ok(root),
+            None => Err(err),
+        },
+    }
+}
+
+/// Where a vault's folder was, spelled as it was at install: the nearest
+/// folder above it that exists, made canonical, and the rest of the path as
+/// given.
+fn gone_root(path: &Path) -> Option<PathBuf> {
+    let absolute = std::path::absolute(path).ok()?;
+    let mut rest = Vec::new();
+    let mut here = absolute.as_path();
+    loop {
+        if let Ok(real) = here.canonicalize() {
+            return Some(rest.iter().rev().fold(real, |path, part| path.join(part)));
+        }
+        rest.push(here.file_name()?);
+        here = here.parent()?;
     }
 }
 
@@ -263,19 +297,25 @@ fn install(root: PathBuf, args: InstallArgs, globals: &Globals) -> Result<()> {
     fs::create_dir_all(target.root.join(".fjord"))
         .context("cannot make .fjord for the server's logs")?;
     let path = target.definition_path()?;
-    let reinstalled = path.exists();
+    // What a definition that will not load must give way back to.
+    let previous = fs::read(&path).ok();
+    let reinstalled = previous.is_some();
     let dir = path.parent().context("the definition has no folder")?;
     fs::create_dir_all(dir)
         .with_context(|| format!("cannot make the definitions folder {}", dir.display()))?;
-    let contents = match Manager::current()? {
+    let manager = Manager::current()?;
+    let contents = match manager {
         Manager::Launchd => render_plist(&target),
         Manager::Systemd => render_unit(&target),
     };
     fs::write(&path, contents)
         .with_context(|| format!("cannot write the service definition to {}", path.display()))?;
-    match Manager::current()? {
-        Manager::Launchd => load_launchd(&target)?,
-        Manager::Systemd => load_systemd(&target)?,
+    let loaded = match manager {
+        Manager::Launchd => load_launchd(&target),
+        Manager::Systemd => load_systemd(&target),
+    };
+    if let Err(err) = loaded {
+        return Err(roll_back(manager, &target, &path, previous, err));
     }
     if !globals.quiet {
         println!(
@@ -291,6 +331,45 @@ fn install(root: PathBuf, args: InstallArgs, globals: &Globals) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// Put the definitions folder back as it was when a definition would not
+/// load: a new one that never ran is removed, so it is not tried at every
+/// login, and an older one that did is restored. Returns the error to report.
+fn roll_back(
+    manager: Manager,
+    target: &Target,
+    path: &Path,
+    previous: Option<Vec<u8>>,
+    err: anyhow::Error,
+) -> anyhow::Error {
+    let undone = match &previous {
+        Some(old) => fs::write(path, old),
+        None => fs::remove_file(path),
+    };
+    // Best effort: the manager already refused once.
+    match manager {
+        Manager::Launchd => {
+            if previous.is_some() {
+                let _ = load_launchd(target);
+            }
+        }
+        Manager::Systemd => {
+            if previous.is_none() {
+                let _ = tool(
+                    "systemctl",
+                    &["--user", "disable", "--now", &target.unit_name()],
+                );
+            }
+            let _ = tool("systemctl", &["--user", "daemon-reload"]);
+        }
+    }
+    let said = match (undone, previous.is_some()) {
+        (Ok(()), true) => format!("the earlier definition is back at {}", path.display()),
+        (Ok(()), false) => "the new definition was removed again".to_owned(),
+        (Err(e), _) => format!("{} could not be put back as it was ({e})", path.display()),
+    };
+    err.context(said)
 }
 
 fn uninstall(root: &Path, globals: &Globals) -> Result<()> {
@@ -837,6 +916,27 @@ mod tests {
         }
         // No state line of its own (a `job state` is not one): not running.
         assert_eq!(launchd_report("\tjob state = running\n"), (false, None));
+    }
+
+    #[test]
+    fn a_gone_vault_is_spelled_as_it_was_when_installed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let top = tmp.path().canonicalize().unwrap();
+
+        // Only the folders above it are left.
+        assert_eq!(gone_root(&tmp.path().join("a/b")), Some(top.join("a/b")));
+
+        // A symlink in the path is spelled through, as `canonicalize` did
+        // for the root that was installed.
+        fs::create_dir(top.join("real")).unwrap();
+        std::os::unix::fs::symlink(top.join("real"), top.join("link")).unwrap();
+        assert_eq!(
+            gone_root(&top.join("link/vault")),
+            Some(top.join("real/vault"))
+        );
+
+        // One that is there is just made canonical.
+        assert_eq!(gone_root(&top.join("link")), Some(top.join("real")));
     }
 
     #[test]
