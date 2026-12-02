@@ -32,7 +32,7 @@ When triggered on `main` or an eligible `develop -> main` PR, a `gate` job appli
 | Job | Checks |
 | :--- | :--- |
 | `lint` | `cargo fmt --all -- --check`; `cargo clippy --workspace --all-targets --locked -- -D warnings`; `./scripts/check-skills-sync.sh`; `shellcheck` on `scripts/` and `.githooks/` |
-| `test` | `cargo test --workspace --locked` on `ubuntu-24.04` and `macos-15` (systemd and launchd paths differ) |
+| `test` | `cargo test --workspace --locked` on `ubuntu-24.04` and `macos-26` (systemd and launchd paths differ) |
 | `wasm` | `cargo check` and `cargo test` for `fjord-core` on `wasm32-unknown-unknown` (WASM purity gate); the test runner's version is read from `Cargo.lock` |
 | `msrv` | `cargo check --workspace --all-targets` on the `rust-version` declared in `Cargo.toml` |
 | `musl` | Static `fjord` builds for `x86_64`/`aarch64-unknown-linux-musl` on the same runners as the release, checked to be static and to run |

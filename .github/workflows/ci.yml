@@ -73,7 +73,10 @@ jobs:
       matrix:
         # The two platforms the MVP supports (SPEC.md): launchd and systemd
         # code paths differ, so both run the suite.
-        os: [ubuntu-24.04, macos-15]
+        # macos-26 rather than macos-15: the older pool left jobs queued
+        # until GitHub cancelled them. Pinned, not macos-latest, so an
+        # image change is a deliberate edit.
+        os: [ubuntu-24.04, macos-26]
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal && rustup default stable
