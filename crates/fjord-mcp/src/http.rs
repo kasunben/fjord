@@ -259,8 +259,9 @@ impl HttpServer {
 }
 
 /// How long a stopping server waits for requests in progress: as long as a
-/// write may, when each of its waits may take `lock_wait`.
-fn stop_wait(lock_wait: Duration) -> Duration {
+/// write may, when each of its waits may take `lock_wait`. A service manager
+/// must allow the process this long before killing it.
+pub fn stop_wait(lock_wait: Duration) -> Duration {
     lock_wait
         .saturating_mul(MOST_WAITS)
         .saturating_add(STOP_SLACK)
