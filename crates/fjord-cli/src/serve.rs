@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow};
 use clap::Args;
 use fjord_core::access::Preset;
 use fjord_git::Vault;
@@ -16,7 +16,7 @@ use fjord_mcp::{
     tools,
 };
 
-use crate::{Globals, UsageError};
+use crate::{Globals, NeedsSetup, UsageError};
 
 /// Arguments for `fjord serve`.
 #[derive(Debug, Args)]
@@ -95,7 +95,7 @@ async fn serve_http(
     let needs_token = !tokens.exist()?;
     // A token is shown once, to a person: never into a service's log.
     if needs_token && !std::io::stderr().is_terminal() {
-        bail!(no_terminal(&root));
+        return Err(NeedsSetup(no_terminal(&root)).into());
     }
     // Watch for the signals before saying that the server is ready.
     let signal = shutdown_signal().context("cannot watch for signals")?;

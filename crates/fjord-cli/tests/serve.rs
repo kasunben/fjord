@@ -239,7 +239,8 @@ fn http_serves_clients_holding_the_token_until_asked_to_stop() {
 fn http_makes_no_token_without_a_terminal_to_show_it_on() {
     let (_tmp, vault) = vault();
     let (out, stderr) = serve_and_exit(&vault, &["--http", "127.0.0.1:0"]);
-    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    // Not 1: a service manager must not restart what a person has to fix.
+    assert_eq!(out.status.code(), Some(6), "{stderr}");
     assert!(stderr.contains("in a terminal"), "{stderr}");
     assert!(!stderr.contains("fjord_"), "{stderr}");
     assert!(out.stdout.is_empty());
