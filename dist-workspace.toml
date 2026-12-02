@@ -49,12 +49,16 @@ tap = "kasunben/homebrew-tap"
 publish-jobs = ["homebrew"]
 
 # Runners are named rather than left to dist's defaults:
-# - macOS 14 images are retired; macos-15 is Apple silicon, so the binary is
-#   the same target. The Intel build stays a cross-compile from it.
+# - macOS: macos-26 (Apple silicon), the image `macos-latest` points at. The
+#   older macos-15 pool left jobs queued until GitHub cancelled them
+#   ("not acquired by Runner ... capacity constraints"). The Intel build is
+#   a cross-compile from it. Rust and `cc` set the deployment target per
+#   target (11.0 for arm64, 10.12 for x86_64), not from the build host, so
+#   the binaries still run on older macOS.
 # - rusqlite bundles SQLite as C, so aarch64 musl is built natively on an Arm
 #   runner instead of cross-compiled without a C toolchain for the target.
 [dist.github-custom-runners]
-aarch64-apple-darwin = "macos-15"
-x86_64-apple-darwin = "macos-15"
+aarch64-apple-darwin = "macos-26"
+x86_64-apple-darwin = "macos-26"
 aarch64-unknown-linux-musl = "ubuntu-24.04-arm"
 x86_64-unknown-linux-musl = "ubuntu-24.04"
