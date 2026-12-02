@@ -131,6 +131,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+      # The Arm Linux image may not ship rustup (the generated release
+      # workflow guards the same way).
+      - name: Install rustup if missing
+        run: |
+          command -v rustup >/dev/null || {
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          }
       - run: rustup toolchain install stable --profile minimal -t ${{ matrix.target }} && rustup default stable
       - uses: Swatinem/rust-cache@v2
         with:

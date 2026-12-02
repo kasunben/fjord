@@ -102,6 +102,14 @@ cmd_check() {
   say "preflight passed"
 }
 
+prepare_rollback() {
+  [ "${PREPARE_DONE:-yes}" = yes ] && return
+  warn "prepare failed; restoring develop"
+  git reset --quiet --hard
+  git switch --quiet develop
+  git branch --quiet -D "$PREPARE_BRANCH"
+}
+
 cmd_prepare() {
   require_clean
   require_branch develop
@@ -114,8 +122,11 @@ cmd_prepare() {
 
   say "cutting $branch from develop"
   git switch --quiet -c "$branch"
-  # Put everything back if anything below fails.
-  trap 'warn "prepare failed; restoring develop"; git reset --quiet --hard; git switch --quiet develop; git branch --quiet -D "'"$branch"'"' ERR
+  # Put everything back if anything below fails, `die` included (an ERR
+  # trap would miss an explicit exit).
+  PREPARE_BRANCH="$branch"
+  PREPARE_DONE=no
+  trap prepare_rollback EXIT
 
   say "bumping $cur -> $VERSION"
   # workspace.package.version, and the version each internal crate is named by.
@@ -141,7 +152,7 @@ cmd_prepare() {
 
   git add Cargo.toml Cargo.lock "$CHANGELOG"
   git commit --quiet -m "chore(release): $PACKAGE $VERSION"
-  trap - ERR
+  PREPARE_DONE=yes
   say "done: one commit on $branch. Read it with 'git show --stat HEAD', then:"
   say "  1. open a draft PR into develop (/fj-create-pr) and merge it"
   say "  2. open the develop -> main promotion PR, mark it ready, let CI pass, merge with a merge commit"
