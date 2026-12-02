@@ -89,7 +89,18 @@ fn check(root: &Path, rel: &str, folder: bool) -> Result<bool, PathProblem> {
         let path = parent.join(part);
         let meta = match fs::symlink_metadata(&path) {
             Ok(meta) => meta,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+            // A part that is missing here may still collide with a sibling
+            // spelled in other case, which on a case-sensitive filesystem
+            // (Linux) is a different name. Creating it would leave the
+            // vault with two folders or files that a case-insensitive
+            // checkout (macOS, Windows) cannot hold, so it is refused on
+            // every platform alike.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                if differs_in_case(&parent, part)? {
+                    return Err(PathProblem::CaseDiffers);
+                }
+                return Ok(false);
+            }
             Err(_) => return Err(PathProblem::Unreadable),
         };
         if meta.is_symlink() {
@@ -111,8 +122,11 @@ fn check(root: &Path, rel: &str, folder: bool) -> Result<bool, PathProblem> {
     Ok(true)
 }
 
-/// On a case-insensitive filesystem `name` may exist under another
-/// spelling.
+/// Whether `parent` holds `name` under another spelling only: a sibling
+/// equal to it ignoring case, and none spelled exactly the same. On a
+/// case-insensitive filesystem that is the entry `name` resolves to; on a
+/// case-sensitive one it is a different entry that `name` would collide
+/// with on such a filesystem.
 fn differs_in_case(parent: &Path, name: &str) -> Result<bool, PathProblem> {
     let wanted = name.to_lowercase();
     let mut similar = false;
@@ -125,4 +139,39 @@ fn differs_in_case(parent: &Path, name: &str) -> Result<bool, PathProblem> {
         similar |= found.to_string_lossy().to_lowercase() == wanted;
     }
     Ok(similar)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Holds on case-sensitive and case-insensitive filesystems alike.
+    #[test]
+    fn a_name_in_other_case_than_an_existing_one_is_refused() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join("wiki/concepts")).unwrap();
+        fs::write(root.path().join("wiki/concepts/Fjords.md"), "x").unwrap();
+
+        for rel in [
+            "wiki/Concepts/new.md",
+            "Wiki/concepts/new.md",
+            "wiki/concepts/fjords.md",
+        ] {
+            assert_eq!(
+                check_target(root.path(), rel),
+                Err(PathProblem::CaseDiffers),
+                "{rel}"
+            );
+        }
+        assert_eq!(
+            check_folder(root.path(), "wiki/CONCEPTS/deeper"),
+            Err(PathProblem::CaseDiffers)
+        );
+        assert_eq!(check_target(root.path(), "wiki/concepts/new.md"), Ok(false));
+        assert_eq!(
+            check_target(root.path(), "wiki/concepts/Fjords.md"),
+            Ok(true)
+        );
+        assert_eq!(check_target(root.path(), "wiki/other/new.md"), Ok(false));
+    }
 }
