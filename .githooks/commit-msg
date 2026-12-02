@@ -30,11 +30,9 @@ esac
 width=$(printf '%s' "$header" | awk '{ print length($0) }')
 [ "$width" -le 72 ] || fail "header is $width characters; the limit is 72"
 
-# A ! must mean a BREAKING CHANGE footer, and one must mean a !.
-case $header in
-    *"!: "*) bang=1 ;;
-    *) bang=0 ;;
-esac
+# A ! must mean a BREAKING CHANGE footer, and one must mean a !. Only the
+# "!" after the type and scope counts, not one in the description.
+printf '%s' "$header" | grep -Eq '^[a-z]+(\([^)]*\))?!: ' && bang=1 || bang=0
 printf '%s\n' "$text" | grep -Eq '^BREAKING[ -]CHANGE: ' && footer=1 || footer=0
 if [ "$bang" -eq 1 ] && [ "$footer" -eq 0 ]; then
     printf 'commit-msg: "!" promises a "BREAKING CHANGE:" footer, which is missing:\n%s\n' "$header" >&2
